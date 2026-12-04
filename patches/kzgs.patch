@@ -1,8 +1,8 @@
 diff --git a/ext/kzgs/shim/ImGuiShim.cpp b/ext/kzgs/shim/ImGuiShim.cpp
-index 644561a..db9046b 100644
+index 644561a..84512f2 100644
 --- a/ext/kzgs/shim/ImGuiShim.cpp
 +++ b/ext/kzgs/shim/ImGuiShim.cpp
-@@ -1,11 +1,16 @@
+@@ -1,12 +1,19 @@
  // kzgs shim: ImGuiManager / FullscreenUI replacements.
  // The GS devices always call ImGui::Render() when presenting, so a live ImGui context is required. kzgs creates a
 -// minimal one (default ProggyClean font via stb_truetype, no OSD, no fullscreen UI, no input) so presents are cheap.
@@ -18,14 +18,19 @@ index 644561a..db9046b 100644
 +#include "kzgs_vpn3_lightgun_frame.h"
 +#include "kzgs_vpn3_crt.h"
  
++#include "common/FileSystem.h"
++#include "common/Image.h"
  #include "common/Timer.h"
  
-@@ -16,11 +21,453 @@
+ #include "imgui.h"
+@@ -16,11 +23,530 @@
  #include <algorithm>
  #include <atomic>
  #include <cstdio>
 +#include <cstdlib>
++#include <cstring>
 +#include <filesystem>
++#include <memory>
 +#include <string>
  
  // GImGui is renamed to KzGImGui by kzgs_imgui_rename.h, which makes imgui.cpp skip its own definition.
@@ -48,7 +53,45 @@ index 644561a..db9046b 100644
 +	PauseFrame* s_pause_frame = nullptr;
 +	KzgsPauseCapture* s_pause_capture = nullptr;
 +	std::array<std::atomic<uint64_t>, 2> s_crosshairs{};
++	std::array<std::unique_ptr<GSTexture>, 2> s_custom_sights;
 +	std::atomic<int> s_lightgun_setup{0};
++
++	void LoadCustomSight(int seat)
++	{
++		const auto* path =
++#ifdef _WIN32
++			_wgetenv(seat == 0 ? L"VPN3_CUSTOM_CROSSHAIR" : L"VPN3_P2_CUSTOM_CROSSHAIR");
++#else
++			std::getenv(seat == 0 ? "VPN3_CUSTOM_CROSSHAIR" : "VPN3_P2_CUSTOM_CROSSHAIR");
++#endif
++		if (!path || !*path || !g_gs_device)
++			return;
++		const auto filename = std::filesystem::path(path).u8string();
++		const char* name = reinterpret_cast<const char*>(filename.c_str());
++		auto file = FileSystem::OpenManagedCFile(name, "rb");
++		std::array<uint8_t, 24> header{};
++		const auto dimension = [&](size_t i) {
++			return (uint32_t(header[i]) << 24) | (uint32_t(header[i + 1]) << 16) |
++				(uint32_t(header[i + 2]) << 8) | header[i + 3];
++		};
++		RGBA8Image image;
++		if (file && std::fread(header.data(), 1, header.size(), file.get()) == header.size() &&
++			std::memcmp(header.data(), "\x89PNG\r\n\x1a\n", 8) == 0 &&
++			std::memcmp(header.data() + 12, "IHDR", 4) == 0 &&
++			dimension(16) > 0 && dimension(16) <= 512 && dimension(20) > 0 && dimension(20) <= 512 &&
++			std::fseek(file.get(), 0, SEEK_SET) == 0 && image.LoadFromFile("crosshair.png", file.get()))
++		{
++			const int width = static_cast<int>(image.GetWidth()), height = static_cast<int>(image.GetHeight());
++			std::unique_ptr<GSTexture> texture(g_gs_device->CreateTexture(width, height, 1, GSTexture::Format::Color));
++			if (texture && texture->Update(GSVector4i(0, 0, width, height), image.GetPixels(), image.GetPitch()))
++			{
++				s_custom_sights[seat] = std::move(texture);
++				std::fprintf(stderr, "[VPN3 SIGHT] loaded Player %d custom PNG (%d x %d)\n", seat + 1, width, height);
++				return;
++			}
++		}
++		std::fprintf(stderr, "[VPN3 SIGHT] could not load Player %d custom PNG\n", seat + 1);
++	}
 +
 +	void DrawLightGunSetup()
 +	{
@@ -72,16 +115,31 @@ index 644561a..db9046b 100644
 +	void DrawArcadeCrosshairs()
 +	{
 +		const ImVec2 viewport = ImGui::GetIO().DisplaySize;
-+		const float radius = std::clamp(viewport.y / 72.0f, 9.0f, 27.0f);
-+		for (auto& cursor : s_crosshairs)
++		const float base = std::clamp(viewport.y / 72.0f, 9.0f, 27.0f);
++		for (size_t seat = 0; seat < s_crosshairs.size(); ++seat)
 +		{
-+			const uint64_t value = cursor.load(std::memory_order_relaxed);
++			const uint64_t value = s_crosshairs[seat].load(std::memory_order_relaxed);
 +			if (!value)
 +				continue;
 +			auto* draw = ImGui::GetForegroundDrawList();
-+			const int style = static_cast<int>(value >> 32) - 1;
++			int style = static_cast<int>((value >> 32) & 0xFF) - 1;
++			const float radius = base * static_cast<float>((value >> 40) & 0x1FF) / 100.0f;
++			const float line_weight = static_cast<float>((value >> 49) & 0x1FF) / 100.0f;
 +			const ImVec2 pos(static_cast<float>((value >> 16) & 0xFFFF) * viewport.x / 65535.0f,
 +				static_cast<float>(value & 0xFFFF) * viewport.y / 65535.0f);
++			if (style == vpn3::CustomSight)
++			{
++				if (const auto& texture = s_custom_sights[seat])
++				{
++					const auto size = texture->GetSize();
++					const float scale = 1.28f * radius / static_cast<float>(std::max(size.x, size.y));
++					const ImVec2 half(size.x * scale, size.y * scale);
++					draw->AddImage(reinterpret_cast<ImTextureID>(texture->GetNativeHandle()),
++						ImVec2(pos.x - half.x, pos.y - half.y), ImVec2(pos.x + half.x, pos.y + half.y));
++					continue;
++				}
++				style = vpn3::HighContrastSight;
++			}
 +			const int r = style == 1 ? 64 : 251, g = style == 2 ? 72 : 206, b = style == 2 ? 95 : 255;
 +			const auto draw_shape = [&](float offset, float thickness, ImU32 color) {
 +				const float length = radius + offset;
@@ -92,12 +150,18 @@ index 644561a..db9046b 100644
 +				draw->AddLine(ImVec2(pos.x - length * 1.28f, pos.y), ImVec2(pos.x + length * 1.28f, pos.y), color, thickness);
 +				draw->AddLine(ImVec2(pos.x, pos.y - length * 1.28f), ImVec2(pos.x, pos.y + length * 1.28f), color, thickness);
 +			};
-+			if (style != 0)
++			if (style == vpn3::HighContrastSight)
 +			{
-+				draw_shape(0, radius * 0.41f, IM_COL32(r, g, b, 27));
-+				draw_shape(0, radius * 0.25f, IM_COL32(r, g, b, 70));
++				draw_shape(0, radius * 0.26f * line_weight + 1.0f, IM_COL32(0, 0, 0, 255));
++				draw_shape(0, radius * 0.15f * line_weight, IM_COL32(255, 255, 255, 255));
++				continue;
 +			}
-+			draw_shape(0, radius * 0.11f, IM_COL32(r, g, b, 236));
++			if (style != vpn3::StandardSight)
++			{
++				draw_shape(0, radius * 0.41f * line_weight, IM_COL32(r, g, b, 27));
++				draw_shape(0, radius * 0.25f * line_weight, IM_COL32(r, g, b, 70));
++			}
++			draw_shape(0, radius * 0.11f * line_weight, IM_COL32(r, g, b, 236));
 +			draw->AddCircleFilled(pos, radius * 0.10f, IM_COL32(255, 247, 241, 252));
 +		}
 +	}
@@ -267,14 +331,30 @@ index 644561a..db9046b 100644
 +		ImGui::Checkbox("FXAA", &settings.fxaa);
 +		ImGui::SameLine(width + ImGui::GetStyle().WindowPadding.x);
 +		ImGui::Checkbox("Show FPS", &settings.showFps);
++		ImGui::Checkbox("VSync", &settings.vsync);
++	}
++
++	void DrawSightSettings(KzgsPauseSettings& settings, int seat)
++	{
++		int& style = seat == 0 ? settings.sight : settings.p2Sight;
++		const char* built_in = "Standard\0Blue Circle\0Red Square\0High Contrast\0";
++		const char* including_custom = "Standard\0Blue Circle\0Red Square\0High Contrast\0Custom PNG\0";
++		if (style == vpn3::CustomSight && !s_custom_sights[seat])
++			style = vpn3::HighContrastSight;
++		ImGui::Combo("Crosshair", &style, s_custom_sights[seat] ? including_custom : built_in);
++		ImGui::SliderInt("Size", &settings.sightSize[seat], 50, vpn3::maxSightSize, "%d%%");
++		ImGui::BeginDisabled(style == vpn3::CustomSight);
++		ImGui::SliderInt("Thickness", &settings.sightThickness[seat], 50, vpn3::maxSightThickness, "%d%%");
++		ImGui::EndDisabled();
 +	}
 +
 +	void DrawControls(PauseFrame& frame, float width)
 +	{
 +		ImGui::PushItemWidth(width);
-+		ImGui::Combo("Crosshair", &frame.settings.sight, "Standard\0Blue Circle\0Red Square\0");
++		DrawSightSettings(frame.settings, 0);
 +#ifdef _WIN32
-+		ImGui::Combo("Player input", &frame.settings.playerMode, "Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0");
++		ImGui::Combo("Player input", &frame.settings.playerMode,
++			"Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0Single Player (Player 2 Off)\0");
 +#else
 +		ImGui::Combo("Player input", &frame.settings.playerMode, "Automatic\0Mouse + Controller\0");
 +#endif
@@ -298,7 +378,7 @@ index 644561a..db9046b 100644
 +	void DrawPlayerTwo(KzgsPauseSettings& settings, float width)
 +	{
 +		ImGui::PushItemWidth(width);
-+		ImGui::Combo("Crosshair", &settings.p2Sight, "Standard\0Blue Circle\0Red Square\0");
++		DrawSightSettings(settings, 1);
 +		ImGui::Spacing();
 +		for (int action = 0; action < vpn3::PadActionCount; ++action)
 +		{
@@ -474,9 +554,12 @@ index 644561a..db9046b 100644
  
  static void UpdateDisplaySize()
  {
-@@ -39,6 +486,21 @@ bool ImGuiManager::Initialize()
+@@ -38,7 +564,24 @@ bool ImGuiManager::Initialize()
+ 	io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
  	io.DisplayFramebufferScale = ImVec2(1, 1);
  	UpdateDisplaySize();
++	for (int seat = 0; seat < static_cast<int>(s_custom_sights.size()); ++seat)
++		LoadCustomSight(seat);
  	io.Fonts->AddFontDefault();
 +	s_pause_font = io.Fonts->AddFontDefaultVector();
 +	s_pause_heading = s_pause_font;
@@ -496,7 +579,13 @@ index 644561a..db9046b 100644
  	s_last_render_time.Reset();
  	NewFrame();
  	return true;
-@@ -55,6 +517,8 @@ void ImGuiManager::Shutdown(bool clear_state)
+@@ -51,10 +594,14 @@ bool ImGuiManager::InitializeFullscreenUI()
+ 
+ void ImGuiManager::Shutdown(bool clear_state)
+ {
++	for (auto& texture : s_custom_sights)
++		texture.reset();
+ 	if (g_gs_device)
  		g_gs_device->DestroyImGuiTextures();
  	if (ImGui::GetCurrentContext())
  		ImGui::DestroyContext();
@@ -505,7 +594,7 @@ index 644561a..db9046b 100644
  }
  
  void ImGuiManager::WindowResized()
-@@ -83,8 +547,87 @@ void ImGuiManager::SkipFrame()
+@@ -83,8 +630,88 @@ void ImGuiManager::SkipFrame()
  // calls gives the presented frame rate.
  std::atomic<bool> g_kzgs_show_fps{false};
  
@@ -554,9 +643,10 @@ index 644561a..db9046b 100644
 +	return frame.action;
 +}
 +
-+void kzgsSetArcadeCrosshair(int seat, int style, float x, float y)
++void kzgsSetArcadeCrosshair(int seat, int style, float x, float y, int size, int thickness)
 +{
 +	const uint64_t value = style < 0 ? 0u : (static_cast<uint64_t>(style + 1) << 32) |
++		(static_cast<uint64_t>(size) << 40) | (static_cast<uint64_t>(thickness) << 49) |
 +		(static_cast<uint64_t>(std::clamp(x, 0.0f, 1.0f) * 65535.0f) << 16) |
 +		static_cast<uint64_t>(std::clamp(y, 0.0f, 1.0f) * 65535.0f);
 +	s_crosshairs[seat].store(value, std::memory_order_relaxed);
@@ -693,10 +783,10 @@ index 43ccb8c..9503633 100644
  					ExternalCapPresent();
 diff --git a/ext/kzgs/include/kzgs_pause_menu.h b/ext/kzgs/include/kzgs_pause_menu.h
 new file mode 100644
-index 0000000..6cd2e50
+index 0000000..c470a08
 --- /dev/null
 +++ b/ext/kzgs/include/kzgs_pause_menu.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,150 @@
 +#pragma once
 +
 +#include <array>
@@ -722,8 +812,11 @@ index 0000000..6cd2e50
 +		{"fullscreen", "VPN3_BIND_FULLSCREEN", "Fullscreen", 300},
 +		{"screenshot", "VPN3_BIND_SCREENSHOT", "Screenshot", 301},
 +	}};
-+	inline constexpr std::array<std::string_view, 3> sights{"standard", "blue-circle", "red-square"};
-+	enum PlayerMode { Automatic, MouseAndController, TwoLightGuns };
++	enum Sight { StandardSight, BlueCircleSight, RedSquareSight, HighContrastSight, CustomSight };
++	inline constexpr std::array<std::string_view, 5> sights{"standard", "blue-circle", "red-square", "high-contrast", "custom"};
++	inline constexpr int maxSightSize = 250;
++	inline constexpr int maxSightThickness = 300;
++	enum PlayerMode { Automatic, MouseAndController, TwoLightGuns, SinglePlayer };
 +	enum PadAction { PadShoot, PadReload, PadCoin, PadStart, PadPause, PadActionCount };
 +	struct PadBinding
 +	{
@@ -783,6 +876,9 @@ index 0000000..6cd2e50
 +	int playerMode = 0;
 +	int p2Sight = 2;
 +	std::array<int, vpn3::PadActionCount> p2Buttons{};
++	bool vsync = false;
++	std::array<int, 2> sightSize{100, 100};
++	std::array<int, 2> sightThickness{100, 100};
 +
 +	bool operator==(const KzgsPauseSettings&) const = default;
 +};
@@ -838,7 +934,8 @@ index 0000000..6cd2e50
 +KzgsPauseAction kzgsPresentPauseMenu(KzgsPauseSettings& settings, KzgsPauseMenuState& menu, const KzgsPauseInput& input,
 +	KzgsPauseCapture* capture = nullptr);
 +void kzgsDismissPauseMenu();
-+void kzgsSetArcadeCrosshair(int seat, int style = -1, float x = 0, float y = 0);
++void kzgsSetArcadeCrosshair(int seat, int style = -1, float x = 0, float y = 0,
++	int size = 100, int thickness = 100);
 +void kzgsSetLightGunSetup(int player);
 diff --git a/ext/kzgs/include/vpn3_crt.h b/ext/kzgs/include/vpn3_crt.h
 new file mode 100644

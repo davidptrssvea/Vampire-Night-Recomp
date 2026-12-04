@@ -1,11 +1,14 @@
 """Browse and preview the original sounds in a local Vampire Night Export dump."""
 
+from array import array
 from dataclasses import dataclass
+from io import BytesIO
+import math
 from pathlib import Path
-import shutil
 import struct
 import subprocess
-import tempfile
+import sys
+import wave
 
 
 DIRECT_TRACKS = (
@@ -69,20 +72,12 @@ class Sound:
     seconds: float
     sample_rate: int = 0
 
-    @property
-    def format(self):
-        return "vag" if self.sample_rate else "adx"
-
     def read_clip(self):
         with self.path.open("rb") as source:
             source.seek(self.offset)
             payload = source.read(self.length)
         if len(payload) != self.length:
             raise ValueError("The source audio is incomplete.")
-        if self.sample_rate:
-            # The bank stores bare SPU ADPCM frames. Supply a VAG header for the player.
-            header = struct.pack(">4s4I", b"VAGp", 0x20, 0, self.length, self.sample_rate)
-            return header.ljust(48, b"\0") + payload
         return payload
 
 
@@ -247,33 +242,97 @@ def sound_catalog(root):
     return catalog
 
 
+def decode_spu(data):
+    predictors = ((0, 0), (60, 0), (115, -52), (98, -55), (122, -60))
+    pcm = array("h")
+    previous = older = 0
+    for offset in range(0, len(data) - 15, 16):
+        header, flags = data[offset:offset + 2]
+        shift = header & 15
+        shift = shift if shift <= 12 else 9
+        predictor = (header >> 4) & 7
+        first, second = predictors[predictor if predictor < len(predictors) else 0]
+        for value in data[offset + 2:offset + 16]:
+            for nibble in (value & 15, value >> 4):
+                residual = ((nibble ^ 8) - 8) << (12 - shift)
+                filtered = residual + int((first * previous + second * older + 32) / 64)
+                older, previous = previous, min(32767, max(-32768, filtered))
+                pcm.append(previous)
+        if flags & 1:
+            break
+    return pcm
+
+
+def decode_adx(data):
+    if adx_duration(BytesIO(data), 0, len(data)) is None:
+        raise ValueError("Invalid ADX audio.")
+    start = int.from_bytes(data[2:4], "big") + 4
+    channels = data[7]
+    rate, frames, cutoff = struct.unpack_from(">IIH", data, 8)
+    # The standard ADX predictor is derived from the stream's high-pass cutoff.
+    base = math.sqrt(2) - 1
+    cosine = math.cos(math.tau * cutoff / rate)
+    pole = base / (math.sqrt(2) - cosine + math.sqrt((1 - cosine) * (1 - cosine + 2 * base)))
+    first, second = round(8192 * pole), round(-4096 * pole * pole)
+    history = [(0, 0)] * channels
+    pcm = array("h")
+    stride = 18 * channels
+    for offset in range(start, min(len(data) - stride + 1, start + ((frames + 31) // 32) * stride), stride):
+        block = []
+        for channel in range(channels):
+            position = offset + 18 * channel
+            gain = int.from_bytes(data[position:position + 2], "big")
+            if gain & 0x8000:
+                return channels, rate, pcm
+            previous, older = history[channel]
+            samples = []
+            for value in data[position + 2:position + 18]:
+                for nibble in (value >> 4, value & 15):
+                    residual = ((nibble ^ 8) - 8) * gain
+                    filtered = residual + ((first * previous + second * older) >> 12)
+                    older, previous = previous, min(32767, max(-32768, filtered))
+                    samples.append(previous)
+            history[channel] = previous, older
+            block.append(samples)
+        if channels == 1:
+            pcm.extend(block[0])
+        else:
+            for left, right in zip(*block):
+                pcm.extend((left, right))
+    del pcm[frames * channels:]
+    return channels, rate, pcm
+
+
+def preview_wave(sound):
+    data = sound.read_clip()
+    if sound.sample_rate:
+        channels, rate, pcm = 1, sound.sample_rate, decode_spu(data)
+    else:
+        channels, rate, pcm = decode_adx(data)
+    if not pcm:
+        raise ValueError("The source audio contains no samples.")
+    pcm = array("h", (value * 65 // 100 for value in pcm))
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    output = BytesIO()
+    with wave.open(output, "wb") as writer:
+        writer.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
+        writer.writeframes(pcm.tobytes())
+    return output.getvalue()
+
+
 class SoundPreview:
     def __init__(self):
         self.process = None
-        self.temporary = None
 
     def play(self, sound):
         self.stop()
-        player = shutil.which("ffplay")
-        if player is None:
-            raise OSError("FFplay is required to preview sounds.")
-        try:
-            self.temporary = tempfile.TemporaryDirectory(prefix="vampire-night-sound-")
-            path = Path(self.temporary.name) / f"preview.{sound.format}"
-            path.write_bytes(sound.read_clip())
-            command = [player, "-hide_banner", "-loglevel", "error", "-nodisp", "-autoexit", "-volume", "65"]
-            if sound.format == "vag":
-                # Large decoded VAG frames can stall FFplay. Split them without padding the last frame.
-                command.extend(["-af", "asetnsamples=n=1024:p=0"])
-            command.extend(["-f", sound.format, "-i", str(path)])
-            self.process = subprocess.Popen(
-                command,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-        except (OSError, ValueError):
-            self.stop()
-            raise
+        self.process = subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).resolve()), str(sound.path), str(sound.offset),
+             str(sound.length), str(sound.sample_rate)],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
 
     def stop(self):
         if self.process is not None:
@@ -281,9 +340,14 @@ class SoundPreview:
                 self.process.terminate()
             self.process.wait()
             self.process = None
-        if self.temporary is not None:
-            self.temporary.cleanup()
-            self.temporary = None
+
+
+def play_preview_from_command_line():
+    import winsound
+
+    path, offset, length, sample_rate = sys.argv[1:]
+    sound = Sound("", Path(path), int(offset), int(length), 0.0, int(sample_rate))
+    winsound.PlaySound(preview_wave(sound), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
 
 
 def sound_test_card(parent, root, close):
@@ -407,3 +471,7 @@ def sound_test_card(parent, root, close):
     body.bind("<Destroy>", dispose)
     selection_changed()
     return body
+
+
+if __name__ == "__main__":
+    play_preview_from_command_line()

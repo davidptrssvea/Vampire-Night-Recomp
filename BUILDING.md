@@ -7,7 +7,6 @@ See [README.md](README.md) for the ready-to-run Windows installer. This page doc
 - An x64 Windows PC with AVX2 and a Direct3D 11 graphics device.
 - Visual Studio 2022 Build Tools with **Desktop development with C++**, the Windows SDK, CMake, Ninja, Git and Python 3 with Tcl/Tk.
 - Your original **VPN3 Ver.B dongle image**, the arcade disc **CHD** and the matching System 246 boot hardware image **r27v1602f.8g**. An Export SRAM image is optional.
-- FFplay on PATH for optional Sound Test playback.
 
 ## Build and play
 

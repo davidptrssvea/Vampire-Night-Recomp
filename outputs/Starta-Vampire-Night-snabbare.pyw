@@ -38,7 +38,11 @@ DIFFICULTY_PRESETS = (
 )
 AA_MODES = (("off", "Off"), ("fxaa", "FXAA"))
 AF_LEVELS = (0, 2, 4, 8, 16)
-SIGHTS = (("standard", "Standard"), ("blue-circle", "Blue Circle"), ("red-square", "Red Square"))
+SIGHTS = (("standard", "Standard"), ("blue-circle", "Blue Circle"), ("red-square", "Red Square"),
+          ("high-contrast", "High Contrast"), ("custom", "Custom PNG"))
+SIGHT_LIMITS = {"sight_size": 250, "p2_sight_size": 250,
+                "sight_thickness": 300, "p2_sight_thickness": 300}
+CUSTOM_SIGHTS = ("custom_crosshair", "p2_custom_crosshair")
 BORDERS = ((0, "Off"), (100, "Normal"), (150, "Thick"))
 CRT_MODES = (("off", "Off"), ("arcade", "Arcade CRT"), ("soft", "Soft CRT"), ("sharp", "Sharp CRT"))
 PRACTICE_CHAPTERS = tuple((chapter, f"Chapter {chapter}") for chapter in range(1, 7))
@@ -51,7 +55,7 @@ ARCADE_BANK_SIZE = 0x1C0
 ARCADE_RANKING_OFFSET = 0x12C
 ARCADE_RANKING_ENTRY = struct.Struct("<4s4xI")
 ARCADE_RANKING_COUNT = 10
-PLAYER_MODES = ("Automatic", "Mouse + Controller", "Two Light Guns (Raw Input)")
+PLAYER_MODES = ("Automatic", "Mouse + Controller", "Two Light Guns (Raw Input)", "Single Player (Player 2 Off)")
 PAD_BUTTONS = ("Default", "D-pad Up", "D-pad Right", "D-pad Down", "D-pad Left", "Y / Triangle",
                "B / Circle", "A / Cross", "X / Square", "LB / L1", "LT / L2", "RB / R1", "RT / R2",
                "View / Select", "Guide", "Start / Options", "L3", "R3")
@@ -182,10 +186,12 @@ def load_settings(path, pause_path=None, *, baseline=None):
     settings = {"resolution": "original", "aspect": "4:3", "aa": "off", "af": 0, "sight": "standard", "crt": "off",
                 "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "player_mode": 0,
                 "difficulty": "E", "practice_chapter": 1, "practice_entry": "start", "p2_sight": "red-square",
-                "direct_fullscreen": False}
+                "direct_fullscreen": False, "vsync": False}
     settings.update({key: code for key, _, code in BINDINGS})
     settings.update({key: 0 for key, _, _ in P2_BINDINGS})
     settings.update({key: default for key, _, default, _ in VOLUMES})
+    settings.update(dict.fromkeys(SIGHT_LIMITS, 100))
+    settings.update(dict.fromkeys(CUSTOM_SIGHTS, ""))
     saved = read_settings_file(path)
     if baseline is not None:
         saved.update(baseline)
@@ -193,8 +199,8 @@ def load_settings(path, pause_path=None, *, baseline=None):
         binding_keys = {key for key, _, _ in BINDINGS}
         new_bindings = {}
         text_options = {"resolution": dict(RESOLUTIONS), "sight": dict(SIGHTS), "p2_sight": dict(SIGHTS)}
-        number_options = {"master", "music", "voice", "effects", "crt", "aa", "af", "border", "show_fps",
-                          "player_mode", *(key for key, _, _ in P2_BINDINGS)}
+        number_options = {"master", "music", "voice", "effects", "crt", "aa", "af", "border", "show_fps", "vsync",
+                          "player_mode", *SIGHT_LIMITS, *(key for key, _, _ in P2_BINDINGS)}
         try:
             for line in pause_path.read_text(encoding="utf-8").splitlines():
                 key, _, raw = line.partition("=")
@@ -216,10 +222,10 @@ def load_settings(path, pause_path=None, *, baseline=None):
                     if not 0 <= value < len(CRT_MODES):
                         continue
                     value = CRT_MODES[value][0]
-                elif key in {"aa", "show_fps"}:
+                elif key in {"aa", "show_fps", "vsync"}:
                     if value not in (0, 1):
                         continue
-                    value = {"aa": ("off", "fxaa"), "show_fps": (False, True)}[key][value]
+                    value = ("off", "fxaa")[value] if key == "aa" else bool(value)
                 saved[key] = value
             keys = [new_bindings.get(key, saved.get(key, default)) for key, _, default in BINDINGS]
             if all(type(code) is int and code in KEY_NAMES for code in keys) and len(set(keys)) == len(keys):
@@ -231,7 +237,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
                "free_play": (False, True), "crt": dict(CRT_MODES), "show_fps": (False, True),
                "player_mode": range(len(PLAYER_MODES)), "difficulty": dict(DIFFICULTY_PRESETS),
                "practice_chapter": dict(PRACTICE_CHAPTERS), "p2_sight": dict(SIGHTS),
-               "direct_fullscreen": (False, True)}
+               "direct_fullscreen": (False, True), "vsync": (False, True)}
     for key, allowed in choices.items():
         value = saved.get(key)
         if type(value) is type(settings[key]) and value in allowed:
@@ -251,6 +257,14 @@ def load_settings(path, pause_path=None, *, baseline=None):
     for key, _, _, maximum in VOLUMES:
         value = saved.get(key)
         if type(value) is int and 0 <= value <= maximum:
+            settings[key] = value
+    for key, maximum in SIGHT_LIMITS.items():
+        value = saved.get(key)
+        if type(value) is int and 50 <= value <= maximum:
+            settings[key] = value
+    for key in CUSTOM_SIGHTS:
+        value = saved.get(key)
+        if isinstance(value, str) and "\0" not in value and value.lower().endswith(".png"):
             settings[key] = value
     return settings
 
@@ -563,10 +577,13 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     raw_mouse = tk.BooleanVar(value=settings["raw_mouse"])
     free_play = tk.BooleanVar(value=settings["free_play"])
     show_fps = tk.BooleanVar(value=settings["show_fps"])
+    vsync = tk.BooleanVar(value=settings["vsync"])
     direct_fullscreen = tk.BooleanVar(value=settings["direct_fullscreen"])
     bindings = {key: settings[key] for key, _, _ in BINDINGS}
     binding_text = {key: tk.StringVar(value=KEY_NAMES[code]) for key, code in bindings.items()}
     levels = {key: tk.IntVar(value=settings[key]) for key, _, _, _ in VOLUMES}
+    sight_sizes = {key: tk.StringVar(value=str(settings[key])) for key in SIGHT_LIMITS}
+    custom_sights = {key: tk.StringVar(value=settings[key]) for key in CUSTOM_SIGHTS}
     choice = None
 
     def save_startup_mode():
@@ -589,13 +606,17 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                       p2_sight=SIGHTS[p2_sight.current()][0],
                       crt=CRT_MODES[crt.current()][0],
                       difficulty=DIFFICULTY_PRESETS[difficulty.current()][0],
-                      raw_mouse=raw_mouse.get(), free_play=free_play.get(), show_fps=show_fps.get(),
+                      raw_mouse=raw_mouse.get(), free_play=free_play.get(), show_fps=show_fps.get(), vsync=vsync.get(),
                       direct_fullscreen=direct_fullscreen.get(),
                       player_mode=player_mode.current(), practice_chapter=chapter,
                       practice_entry=practice_entries(chapter)[practice_entry.current()][0],
                       launch_practice=tabs.select() == str(practice), **bindings)
         choice.update({key: level.get() for key, level in levels.items()})
         choice.update({key: picker.current() for key, picker in p2_pickers.items()})
+        for key, variable in sight_sizes.items():
+            raw = variable.get()
+            choice[key] = min(SIGHT_LIMITS[key], max(50, int(raw))) if raw.isdecimal() and len(raw) <= 4 else settings[key]
+        choice.update({key: value.get() for key, value in custom_sights.items()})
         window.destroy()
 
     def bind_action(key, label):
@@ -677,7 +698,9 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     crt = select_option(graphics, 4, "crt", "CRT preset", CRT_MODES)
     border = select_option(graphics, 5, "border", "Sinden border", BORDERS)
     ttk.Checkbutton(graphics, text="Show FPS", variable=show_fps).grid(
-        row=6, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+        row=6, column=0, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(graphics, text="VSync", variable=vsync).grid(
+        row=6, column=1, sticky="w", pady=("5p", 0))
     ttk.Checkbutton(graphics, text="Start Direct Play in fullscreen", variable=direct_fullscreen,
                     command=save_startup_mode).grid(row=7, column=0, columnspan=2, sticky="w", pady=("5p", 0))
     difficulty = select_option(gameplay, 0, "difficulty", "Difficulty", DIFFICULTY_PRESETS, width=32)
@@ -718,27 +741,67 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     player_two.columnconfigure(1, weight=1)
     control_label_gap = (0, "14p")
     crosshair_gap = (0, "8p")
-    ttk.Label(player_one, text="Crosshair").grid(row=0, column=0, sticky="w",
-                                             padx=control_label_gap, pady=crosshair_gap)
-    sight = ttk.Combobox(player_one, state="readonly", values=[label for _, label in SIGHTS],
-                         font=body_font, width=19)
-    sight.current([value for value, _ in SIGHTS].index(settings["sight"]))
-    sight.grid(row=0, column=1, sticky="ew", pady=crosshair_gap)
-    for row, (key, label, _) in enumerate(BINDINGS, start=1):
+
+    def crosshair_controls(parent, prefix):
+        from tkinter import filedialog
+
+        path_setting = custom_sights[prefix + "custom_crosshair"]
+        variants = SIGHTS if path_setting.get() else SIGHTS[:-1]
+        ttk.Label(parent, text="Crosshair").grid(row=0, column=0, sticky="w", padx=control_label_gap, pady=crosshair_gap)
+        picker = ttk.Combobox(parent, state="readonly", values=[label for _, label in variants], font=body_font, width=19)
+        styles = [value for value, _ in variants]
+        selected = settings[prefix + "sight"]
+        picker.current(styles.index(selected) if selected in styles else 0)
+        picker.grid(row=0, column=1, sticky="ew", pady=crosshair_gap)
+        sizing = ttk.Frame(parent)
+        sizing.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, "8p"))
+        for index, (suffix, label) in enumerate((("sight_size", "Size (%)"), ("sight_thickness", "Thickness (%)"))):
+            key = prefix + suffix
+            ttk.Label(sizing, text=label).grid(row=0, column=2 * index, padx=(0, "6p"))
+            ttk.Spinbox(sizing, from_=50, to=SIGHT_LIMITS[key], increment=10,
+                        textvariable=sight_sizes[key], width=5, font=body_font).grid(
+                            row=0, column=2 * index + 1, padx=(0, "14p"))
+        description = tk.StringVar(value=Path(path_setting.get()).name or "PNG center is the aim point")
+
+        def choose_png():
+            chosen = filedialog.askopenfilename(parent=window, filetypes=[("PNG images", "*.png")])
+            if not chosen:
+                return
+            path = Path(chosen)
+            try:
+                with path.open("rb") as source:
+                    header = source.read(24)
+                if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+                    raise ValueError("Select a valid PNG image.")
+                if any(size < 1 or size > 512 for size in struct.unpack_from(">II", header, 16)):
+                    raise ValueError("Use a PNG up to 512 × 512 pixels.")
+                tk.PhotoImage(master=parent, file=str(path))
+            except (OSError, ValueError, tk.TclError) as error:
+                messagebox.showerror("Custom Crosshair", str(error), parent=window)
+                return
+            path_setting.set(str(path.resolve()))
+            description.set(path.name)
+            picker.configure(values=[label for _, label in SIGHTS])
+            picker.current(len(SIGHTS) - 1)
+
+        ttk.Button(parent, text="Choose PNG…", command=choose_png).grid(row=2, column=0, sticky="w", padx=control_label_gap)
+        ttk.Label(parent, textvariable=description, style="Muted.TLabel", wraplength="175p").grid(
+            row=2, column=1, sticky="w", pady=(0, "8p"))
+        return picker
+
+    sight = crosshair_controls(player_one, "")
+    p2_sight = crosshair_controls(player_two, "p2_")
+    for row, (key, label, _) in enumerate(BINDINGS, start=3):
         ttk.Label(player_one, text=label).grid(row=row, column=0, sticky="w", padx=control_label_gap)
         ttk.Button(player_one, textvariable=binding_text[key],
                    command=lambda key=key, label=label: bind_action(key, label)).grid(
                        row=row, column=1, sticky="ew", pady="3p")
     ttk.Button(player_one, text="Reset bindings", command=reset_bindings).grid(
-        row=len(BINDINGS) + 1, column=1, sticky="ew", pady=("5p", "8p"))
+        row=len(BINDINGS) + 3, column=1, sticky="ew", pady=("5p", "8p"))
     ttk.Checkbutton(player_one, text="Raw mouse input", variable=raw_mouse).grid(
-        row=len(BINDINGS) + 2, columnspan=2, sticky="w", pady="2p")
-    ttk.Label(player_two, text="Crosshair").grid(row=0, column=0, sticky="w", padx=control_label_gap)
-    p2_sight = ttk.Combobox(player_two, state="readonly", values=[label for _, label in SIGHTS], font=body_font)
-    p2_sight.current([value for value, _ in SIGHTS].index(settings["p2_sight"]))
-    p2_sight.grid(row=0, column=1, sticky="ew", pady=crosshair_gap)
+        row=len(BINDINGS) + 4, columnspan=2, sticky="w", pady="2p")
     ttk.Label(player_two, text="Controller buttons", style="Heading.TLabel").grid(
-        row=1, columnspan=2, sticky="w", pady=("5p", "4p"))
+        row=3, columnspan=2, sticky="w", pady=("5p", "4p"))
     p2_pickers = {}
 
     def select_p2_button(chosen):
@@ -748,7 +811,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                 if key != chosen and picker.current() == code:
                     picker.current(0)
 
-    for row, (key, label, default) in enumerate(P2_BINDINGS, start=2):
+    for row, (key, label, default) in enumerate(P2_BINDINGS, start=4):
         ttk.Label(player_two, text=label).grid(row=row, column=0, sticky="w", padx=control_label_gap)
         picker = ttk.Combobox(player_two, state="readonly", values=(f"Default ({default})", *PAD_BUTTONS[1:]),
                               font=body_font, width=19)
@@ -758,7 +821,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         p2_pickers[key] = picker
     ttk.Label(player_two, text="For two light guns, select Two Light Guns above and pull each trigger when prompted.",
               style="Muted.TLabel", wraplength="270p", justify="left").grid(
-                  row=len(P2_BINDINGS) + 2, columnspan=2, sticky="w", pady=("9p", 0))
+                  row=len(P2_BINDINGS) + 4, columnspan=2, sticky="w", pady=("9p", 0))
     audio.columnconfigure(0, weight=1)
     for row, (key, label, _, maximum) in enumerate(VOLUMES):
         level = levels[key]
@@ -822,10 +885,13 @@ def game_settings_environment(settings, launch_practice):
                VPN3_DIFFICULTY=settings["difficulty"], VPN3_AA=settings["aa"],
                VPN3_AF=str(settings["af"]), VPN3_SIGHT=settings["sight"], VPN3_P2_SIGHT=settings["p2_sight"],
                VPN3_CRT=settings["crt"], VPN3_SHOW_FPS=str(int(settings["show_fps"])),
-               VPN3_PLAYER_MODE=str(settings["player_mode"]), VPN3_SINDEN_BORDER=str(settings["border"]))
+               VPN3_PLAYER_MODE=str(settings["player_mode"]), VPN3_SINDEN_BORDER=str(settings["border"]),
+               VPN3_VSYNC=str(int(settings["vsync"])))
     env.update({f"VPN3_BIND_{key.upper()}": str(settings[key]) for key, _, _ in BINDINGS})
     env.update({f"VPN3_{key.upper()}": str(settings[key]) for key, _, _ in P2_BINDINGS})
     env.update({f"VPN3_VOLUME_{key.upper()}": str(settings[key]) for key, _, _, _ in VOLUMES})
+    env.update({f"VPN3_{key.upper()}": str(settings[key]) for key in SIGHT_LIMITS})
+    env.update({f"VPN3_{key.upper()}": settings[key] for key in CUSTOM_SIGHTS})
     if settings["raw_mouse"]:
         env["VPN3_RAW_MOUSE"] = "1"
     if settings["free_play"] or launch_practice:
