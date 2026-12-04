@@ -1,0 +1,965 @@
+diff --git a/ext/kzgs/shim/ImGuiShim.cpp b/ext/kzgs/shim/ImGuiShim.cpp
+index 644561a..db9046b 100644
+--- a/ext/kzgs/shim/ImGuiShim.cpp
++++ b/ext/kzgs/shim/ImGuiShim.cpp
+@@ -1,11 +1,16 @@
+ // kzgs shim: ImGuiManager / FullscreenUI replacements.
+ // The GS devices always call ImGui::Render() when presenting, so a live ImGui context is required. kzgs creates a
+-// minimal one (default ProggyClean font via stb_truetype, no OSD, no fullscreen UI, no input) so presents are cheap.
++// minimal context for diagnostics and the Vampire Night pause menu.
+ // SPDX-License-Identifier: GPL-3.0+
+ 
+ #include "ImGui/FullscreenUI.h"
+ #include "ImGui/ImGuiManager.h"
++#include "GS/GS.h"
+ #include "GS/Renderers/Common/GSDevice.h"
++#include "kzgs_internal.h"
++#include "../include/kzgs_pause_menu.h"
++#include "kzgs_vpn3_lightgun_frame.h"
++#include "kzgs_vpn3_crt.h"
+ 
+ #include "common/Timer.h"
+ 
+@@ -16,11 +21,453 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <string>
+ 
+ // GImGui is renamed to KzGImGui by kzgs_imgui_rename.h, which makes imgui.cpp skip its own definition.
+ ImGuiContext* GImGui = nullptr;
+ 
+ static Common::Timer s_last_render_time;
++static ImFont* s_pause_font = nullptr;
++static ImFont* s_pause_heading = nullptr;
++
++namespace
++{
++	struct PauseFrame
++	{
++		KzgsPauseSettings& settings;
++		KzgsPauseMenuState& menu;
++		const KzgsPauseInput& input;
++		KzgsPauseCapture* capture;
++		KzgsPauseAction action = KzgsPauseAction::None;
++	};
++	PauseFrame* s_pause_frame = nullptr;
++	KzgsPauseCapture* s_pause_capture = nullptr;
++	std::array<std::atomic<uint64_t>, 2> s_crosshairs{};
++	std::atomic<int> s_lightgun_setup{0};
++
++	void DrawLightGunSetup()
++	{
++		const int player = s_lightgun_setup.load(std::memory_order_relaxed);
++		if (!player)
++			return;
++		const char* text = player < 0 ? "Raw Input unavailable. Reopen Controls to choose another input mode." :
++			player == 1 ? "Aim at the screen and pull the Player 1 trigger" :
++			"Aim at the screen and pull the Player 2 trigger";
++		const ImVec2 display = ImGui::GetIO().DisplaySize;
++		ImFont* font = s_pause_font ? s_pause_font : ImGui::GetFont();
++		const float size = std::clamp(display.y / 33.0f, 16.0f, 60.0f);
++		const ImVec2 ext = font->CalcTextSizeA(size, display.x * 0.88f, display.x * 0.88f, text);
++		const ImVec2 pos((display.x - ext.x) * 0.5f, display.y * 0.08f);
++		auto* draw = ImGui::GetForegroundDrawList();
++		draw->AddRectFilled(ImVec2(pos.x - size, pos.y - size * 0.4f),
++			ImVec2(pos.x + ext.x + size, pos.y + ext.y + size * 0.4f), IM_COL32(22, 12, 21, 238), size * 0.3f);
++		draw->AddText(font, size, pos, IM_COL32(255, 228, 230, 255), text, nullptr, display.x * 0.88f);
++	}
++
++	void DrawArcadeCrosshairs()
++	{
++		const ImVec2 viewport = ImGui::GetIO().DisplaySize;
++		const float radius = std::clamp(viewport.y / 72.0f, 9.0f, 27.0f);
++		for (auto& cursor : s_crosshairs)
++		{
++			const uint64_t value = cursor.load(std::memory_order_relaxed);
++			if (!value)
++				continue;
++			auto* draw = ImGui::GetForegroundDrawList();
++			const int style = static_cast<int>(value >> 32) - 1;
++			const ImVec2 pos(static_cast<float>((value >> 16) & 0xFFFF) * viewport.x / 65535.0f,
++				static_cast<float>(value & 0xFFFF) * viewport.y / 65535.0f);
++			const int r = style == 1 ? 64 : 251, g = style == 2 ? 72 : 206, b = style == 2 ? 95 : 255;
++			const auto draw_shape = [&](float offset, float thickness, ImU32 color) {
++				const float length = radius + offset;
++				if (style == 1)
++					draw->AddCircle(pos, length, color, 0, thickness);
++				if (style == 2)
++					draw->AddRect(ImVec2(pos.x - length, pos.y - length), ImVec2(pos.x + length, pos.y + length), color, 0, thickness);
++				draw->AddLine(ImVec2(pos.x - length * 1.28f, pos.y), ImVec2(pos.x + length * 1.28f, pos.y), color, thickness);
++				draw->AddLine(ImVec2(pos.x, pos.y - length * 1.28f), ImVec2(pos.x, pos.y + length * 1.28f), color, thickness);
++			};
++			if (style != 0)
++			{
++				draw_shape(0, radius * 0.41f, IM_COL32(r, g, b, 27));
++				draw_shape(0, radius * 0.25f, IM_COL32(r, g, b, 70));
++			}
++			draw_shape(0, radius * 0.11f, IM_COL32(r, g, b, 236));
++			draw->AddCircleFilled(pos, radius * 0.10f, IM_COL32(255, 247, 241, 252));
++		}
++	}
++
++	void RememberButton(float& x, float& y)
++	{
++		const ImVec2 a = ImGui::GetItemRectMin();
++		const ImVec2 b = ImGui::GetItemRectMax();
++		x = (a.x + b.x) * 0.5f;
++		y = (a.y + b.y) * 0.5f;
++	}
++
++	void CapturePauseFrame(const uint8_t* rgba, int width, int height)
++	{
++		s_pause_capture->width = width;
++		s_pause_capture->height = height;
++		s_pause_capture->pixels.assign(rgba, rgba + static_cast<size_t>(width) * height * 4);
++	}
++
++	std::string BindingName(int key)
++	{
++		if ((key >= '0' && key <= '9') || (key >= 'A' && key <= 'Z'))
++			return std::string(1, static_cast<char>(key));
++		if (key >= 290 && key <= 301)
++			return "F" + std::to_string(key - 289);
++		switch (key)
++		{
++			case -1: return "Left mouse button";
++			case -2: return "Right mouse button";
++			case -3: return "Middle mouse button";
++			case 32: return "Space";
++			case 257: return "Enter";
++			case 258: return "Tab";
++			case 259: return "Backspace";
++			case 260: return "Insert";
++			case 261: return "Delete";
++			case 262: return "Right arrow";
++			case 263: return "Left arrow";
++			case 264: return "Down arrow";
++			case 265: return "Up arrow";
++			case 266: return "Page Up";
++			case 267: return "Page Down";
++			case 268: return "Home";
++			case 269: return "End";
++			case 340: return "Left Shift";
++			case 341: return "Left Ctrl";
++			case 342: return "Left Alt";
++			case 344: return "Right Shift";
++			case 345: return "Right Ctrl";
++			case 346: return "Right Alt";
++			default: return "Unassigned";
++		}
++	}
++
++	void CaptureBinding(PauseFrame& frame)
++	{
++		auto& menu = frame.menu;
++		const int key = frame.input.binding;
++		if (frame.input.cancel)
++			menu = {};
++		else if (key != 0)
++		{
++			menu.unsupportedBinding = !vpn3::validBinding(key);
++			menu.conflict = vpn3::ControlCount;
++			const auto& bindings = frame.settings.bindings;
++			const auto match = std::find(bindings.begin(), bindings.end(), key);
++			if (match != bindings.end() && match - bindings.begin() != menu.binding)
++				menu.conflict = static_cast<int>(match - bindings.begin());
++			if (!menu.unsupportedBinding && menu.conflict == vpn3::ControlCount)
++			{
++				frame.settings.bindings[menu.binding] = key;
++				menu = {};
++			}
++		}
++	}
++
++	void DrawMixerFader(const char* label, int& volume, int maximum, float scale,
++		KzgsPauseCapture::FaderDrag* capturedDrag = nullptr)
++	{
++		const ImVec2 row = ImGui::GetCursorScreenPos();
++		const float width = ImGui::GetContentRegionAvail().x;
++		const float capWidth = 27.0f * scale;
++		const float capHeight = 14.0f * scale;
++		ImGui::TextUnformatted(label);
++
++		// Let ImGui handle mouse, keyboard and controller input while drawing our own fader.
++		ImGui::PushID(label);
++		ImGui::SetNextItemWidth(width);
++		ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, capWidth);
++		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 3 * scale));
++		ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
++		ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
++		ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
++		ImGui::PushStyleColor(ImGuiCol_SliderGrab, IM_COL32(0, 0, 0, 0));
++		ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, IM_COL32(0, 0, 0, 0));
++		ImGui::SliderInt("##volume", &volume, 0, maximum, "", ImGuiSliderFlags_NoInput);
++		ImGui::PopStyleColor(5);
++		ImGui::PopStyleVar(2);
++		ImGui::PopID();
++
++		const ImVec2 start = ImGui::GetItemRectMin();
++		const ImVec2 end = ImGui::GetItemRectMax();
++		const float y = (start.y + end.y) * 0.5f;
++		// SliderBehavior in Dear ImGui insets the grab by two pixels at the ends.
++		const float inset = 2.0f + capWidth * 0.5f;
++		const float minX = start.x + inset;
++		const float maxX = end.x - inset;
++		const float x = ImLerp(minX, maxX, static_cast<float>(volume) / maximum);
++		if (capturedDrag)
++			*capturedDrag = {x, ImLerp(minX, maxX, 0.6f), y};
++
++		char readout[12];
++		std::snprintf(readout, sizeof(readout), "%d%%", volume);
++		auto* draw = ImGui::GetWindowDrawList();
++		draw->AddText(ImVec2(end.x - ImGui::CalcTextSize(readout).x, row.y), IM_COL32(242, 187, 200, 255), readout);
++		draw->AddRectFilled(ImVec2(start.x + 2, y - 2 * scale), ImVec2(end.x - 2, y + 2 * scale),
++			IM_COL32(48, 33, 48, 255), scale);
++		draw->AddRect(ImVec2(start.x + 2, y - 2 * scale), ImVec2(end.x - 2, y + 2 * scale),
++			IM_COL32(104, 64, 74, 255), scale, scale);
++
++		const ImVec2 top(x - capWidth * 0.5f, y - capHeight * 0.5f);
++		const ImVec2 bottom(x + capWidth * 0.5f, y + capHeight * 0.5f);
++		const bool highlighted = ImGui::IsItemHovered() || ImGui::IsItemActive() || ImGui::IsItemFocused();
++		const ImU32 face = highlighted ? IM_COL32(212, 139, 157, 255) : IM_COL32(189, 114, 135, 255);
++		const ImU32 shine = highlighted ? IM_COL32(255, 209, 216, 255) : IM_COL32(231, 169, 181, 255);
++		draw->AddRectFilled(ImVec2(top.x, top.y + scale), ImVec2(bottom.x, bottom.y + scale),
++			IM_COL32(14, 9, 16, 255), scale);
++		draw->AddRectFilled(top, bottom, face, scale);
++		draw->AddLine(ImVec2(top.x + scale, top.y + scale), ImVec2(bottom.x - scale, top.y + scale), shine, scale);
++		draw->AddLine(ImVec2(top.x + scale, bottom.y - scale), ImVec2(bottom.x - scale, bottom.y - scale),
++			IM_COL32(91, 46, 62, 255), scale);
++		for (const float offset : {-4.0f, 0.0f, 4.0f})
++		{
++			const float gripX = x + offset * scale;
++			draw->AddLine(ImVec2(gripX, top.y + 3 * scale), ImVec2(gripX, bottom.y - 3 * scale),
++				IM_COL32(94, 48, 64, 255), scale);
++			draw->AddLine(ImVec2(gripX + scale, top.y + 3 * scale), ImVec2(gripX + scale, bottom.y - 3 * scale),
++				shine, scale);
++		}
++	}
++
++	void DrawAudio(PauseFrame& frame, float scale)
++	{
++		auto& settings = frame.settings;
++		DrawMixerFader("Master volume", settings.master, 400, scale, frame.capture ? &frame.capture->masterDrag : nullptr);
++		DrawMixerFader("Music", settings.music, 100, scale);
++		DrawMixerFader("Voices", settings.voice, 100, scale);
++		DrawMixerFader("Sound effects", settings.effects, 100, scale);
++	}
++
++	void DrawDisplay(KzgsPauseSettings& settings, float width)
++	{
++		ImGui::PushItemWidth(width);
++		ImGui::Combo("Resolution", &settings.resolution, "Original\0" "720p\0" "1080p\0" "4K\0");
++		ImGui::TextDisabled("Resolution takes effect when you resume.");
++		ImGui::Spacing();
++		ImGui::Combo("CRT preset", &settings.crt, [](void*, int index) { return vpn3::crtProfiles[index].label; },
++			nullptr, static_cast<int>(vpn3::crtProfiles.size()));
++		constexpr int af_levels[] = {0, 2, 4, 8, 16};
++		int af = static_cast<int>(std::find(std::begin(af_levels), std::end(af_levels), settings.af) - std::begin(af_levels));
++		if (ImGui::Combo("Anisotropic filtering", &af, "Off\0" "2x\0" "4x\0" "8x\0" "16x\0"))
++			settings.af = af_levels[af];
++		int border = settings.border == 150 ? 2 : settings.border == 100 ? 1 : 0;
++		if (ImGui::Combo("Light gun border", &border, "Off\0Normal\0Thick\0"))
++			settings.border = border == 2 ? 150 : border == 1 ? 100 : 0;
++		ImGui::PopItemWidth();
++		ImGui::Checkbox("FXAA", &settings.fxaa);
++		ImGui::SameLine(width + ImGui::GetStyle().WindowPadding.x);
++		ImGui::Checkbox("Show FPS", &settings.showFps);
++	}
++
++	void DrawControls(PauseFrame& frame, float width)
++	{
++		ImGui::PushItemWidth(width);
++		ImGui::Combo("Crosshair", &frame.settings.sight, "Standard\0Blue Circle\0Red Square\0");
++#ifdef _WIN32
++		ImGui::Combo("Player input", &frame.settings.playerMode, "Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0");
++#else
++		ImGui::Combo("Player input", &frame.settings.playerMode, "Automatic\0Mouse + Controller\0");
++#endif
++		ImGui::PopItemWidth();
++		ImGui::Spacing();
++		for (int action = 0; action < vpn3::ControlCount; ++action)
++		{
++			ImGui::PushID(action);
++			const auto label = BindingName(frame.settings.bindings[action]) + "###binding";
++			if (ImGui::Button(label.c_str(), ImVec2(width, 0)))
++				frame.menu.binding = action;
++			ImGui::SameLine();
++			ImGui::TextUnformatted(vpn3::controlBindings[action].label);
++			ImGui::PopID();
++		}
++		ImGui::Spacing();
++		ImGui::TextDisabled("Controller  Stick aim  RT shoot  LT reload");
++		ImGui::TextDisabled("Start join  Back coin  Y pause");
++	}
++
++	void DrawPlayerTwo(KzgsPauseSettings& settings, float width)
++	{
++		ImGui::PushItemWidth(width);
++		ImGui::Combo("Crosshair", &settings.p2Sight, "Standard\0Blue Circle\0Red Square\0");
++		ImGui::Spacing();
++		for (int action = 0; action < vpn3::PadActionCount; ++action)
++		{
++			const auto& binding = vpn3::padBindings[action];
++			const int current = settings.p2Buttons[action];
++			if (ImGui::BeginCombo(binding.label, current ? vpn3::padButtonNames[current] : binding.defaultLabel))
++			{
++				for (int button = 0; button < vpn3::padButtonCount; ++button)
++				{
++					if (ImGui::Selectable(button ? vpn3::padButtonNames[button] : binding.defaultLabel, button == current))
++					{
++						if (button)
++							for (int& assigned : settings.p2Buttons)
++								if (assigned == button)
++									assigned = 0;
++						settings.p2Buttons[action] = button;
++					}
++					if (button == current)
++						ImGui::SetItemDefaultFocus();
++				}
++				ImGui::EndCombo();
++			}
++		}
++		ImGui::PopItemWidth();
++		if (settings.playerMode == vpn3::TwoLightGuns)
++			ImGui::TextWrapped("Light guns use the trigger to shoot and the right mouse button to reload. Press 2 to join.");
++	}
++
++	void DrawPauseMenu(PauseFrame& frame)
++	{
++		const ImVec2 viewport = ImGui::GetIO().DisplaySize;
++		if (viewport.x <= 0 || viewport.y <= 0)
++			return;
++		const float scale = std::clamp(std::min(viewport.x / 550.0f, viewport.y / 540.0f), 0.55f, 3.2f);
++		const ImGuiStyle saved_style = ImGui::GetStyle();
++		ImGuiStyle& style = ImGui::GetStyle();
++		style.WindowPadding = ImVec2(26, 19);
++		style.FramePadding = ImVec2(8, 4);
++		style.ItemSpacing = ImVec2(12, 6);
++		style.WindowBorderSize = 1;
++		style.WindowRounding = 12;
++		style.FrameRounding = 5;
++		style.GrabRounding = 4;
++		style.ScaleAllSizes(scale);
++		style.Colors[ImGuiCol_WindowBg] = ImVec4(0.074f, 0.046f, 0.066f, 0.84f);
++		style.Colors[ImGuiCol_PopupBg] = ImVec4(0.11f, 0.07f, 0.10f, 0.98f);
++		style.Colors[ImGuiCol_Border] = ImVec4(0.45f, 0.29f, 0.32f, 1);
++		style.Colors[ImGuiCol_FrameBg] = ImVec4(0.18f, 0.14f, 0.19f, 1);
++		style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.32f, 0.18f, 0.24f, 1);
++		style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.44f, 0.20f, 0.27f, 1);
++		style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.92f, 0.53f, 0.57f, 1);
++		style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(1, 0.73f, 0.75f, 1);
++		style.Colors[ImGuiCol_CheckMark] = style.Colors[ImGuiCol_SliderGrab];
++		style.Colors[ImGuiCol_NavCursor] = style.Colors[ImGuiCol_SliderGrab];
++		style.Colors[ImGuiCol_Button] = ImVec4(0.49f, 0.18f, 0.27f, 1);
++		style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.62f, 0.26f, 0.37f, 1);
++		style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.72f, 0.30f, 0.42f, 1);
++		style.Colors[ImGuiCol_Tab] = ImVec4(0.18f, 0.10f, 0.15f, 1);
++		style.Colors[ImGuiCol_TabSelected] = ImVec4(0.45f, 0.18f, 0.26f, 1);
++		style.Colors[ImGuiCol_TabHovered] = ImVec4(0.58f, 0.25f, 0.33f, 1);
++		style.Colors[ImGuiCol_TabSelectedOverline] = ImVec4(0.85f, 0.46f, 0.51f, 1);
++		const auto view = vpn3::lightgunFrame(static_cast<int>(viewport.x), static_cast<int>(viewport.y),
++			vpn3::lightgunBorderStrength());
++		ImGui::GetBackgroundDrawList()->AddRectFilled(
++			view.white ? ImVec2(static_cast<float>(view.x), static_cast<float>(view.y)) : ImVec2(0, 0),
++			view.white ? ImVec2(static_cast<float>(view.x + view.width), static_cast<float>(view.y + view.height)) : viewport,
++			IM_COL32(10, 7, 13, 77));
++		ImGui::SetNextWindowPos(ImVec2(viewport.x * 0.5f, viewport.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
++		ImGui::SetNextWindowSize(ImVec2(std::min(460 * scale, viewport.x - 12),
++			std::min(449 * scale, viewport.y - 12)));
++		ImGui::PushFont(s_pause_font, 16 * scale);
++		if (ImGui::Begin("Paused##vpn3", nullptr,
++				ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
++				ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove))
++		{
++			ImGui::PushFont(s_pause_heading, 30 * scale);
++			if (frame.menu.practiceChapter)
++				ImGui::Text("Chapter %d Practice", frame.menu.practiceChapter);
++			else
++				ImGui::TextUnformatted("Paused");
++			ImGui::PopFont();
++			ImGui::Spacing();
++			const bool confirming = frame.menu.confirmQuit;
++			if (confirming)
++			{
++				ImGui::TextUnformatted("Quit to desktop?");
++				ImGui::TextWrapped("The current game will end. Your settings will be saved.");
++				if (frame.input.cancel)
++					frame.menu.confirmQuit = false;
++			}
++			else if (frame.menu.binding != vpn3::ControlCount)
++			{
++				CaptureBinding(frame);
++				if (frame.menu.binding != vpn3::ControlCount)
++				{
++					ImGui::Text("Bind %s", vpn3::controlBindings[frame.menu.binding].label);
++					ImGui::TextWrapped("Press a key or mouse button. Esc cancels.");
++					if (frame.menu.conflict != vpn3::ControlCount)
++						ImGui::TextWrapped("Already assigned to %s.", vpn3::controlBindings[frame.menu.conflict].label);
++					else if (frame.menu.unsupportedBinding)
++						ImGui::TextWrapped("Choose a letter, number, function key, navigation key or mouse button.");
++				}
++			}
++			else if (ImGui::BeginTabBar("Pause settings"))
++			{
++				const float itemWidth = 216 * scale;
++				if (ImGui::BeginTabItem("Audio"))
++				{
++					DrawAudio(frame, scale);
++					ImGui::EndTabItem();
++				}
++				if (ImGui::BeginTabItem("Display"))
++				{
++					DrawDisplay(frame.settings, itemWidth);
++					ImGui::EndTabItem();
++				}
++				if (ImGui::BeginTabItem("Controls"))
++				{
++					DrawControls(frame, itemWidth);
++					ImGui::EndTabItem();
++				}
++				if (ImGui::BeginTabItem("Player 2"))
++				{
++					DrawPlayerTwo(frame.settings, itemWidth);
++					ImGui::EndTabItem();
++				}
++				ImGui::EndTabBar();
++			}
++			ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - 69 * scale));
++			ImGui::Separator();
++			if (confirming && frame.menu.confirmQuit)
++			{
++				if (ImGui::Button("Cancel", ImVec2(145 * scale, 33 * scale)))
++					frame.menu.confirmQuit = false;
++				ImGui::SameLine();
++				if (ImGui::Button("Quit Game##confirm", ImVec2(145 * scale, 33 * scale)))
++					frame.action = KzgsPauseAction::Quit;
++				if (frame.capture)
++					RememberButton(frame.capture->quitX, frame.capture->quitY);
++			}
++			else if (!confirming && frame.menu.binding == vpn3::ControlCount)
++			{
++				if (ImGui::Button("Resume Game", ImVec2(155 * scale, 33 * scale)))
++					frame.action = KzgsPauseAction::Resume;
++				if (frame.capture)
++					RememberButton(frame.capture->resumeX, frame.capture->resumeY);
++				ImGui::SameLine();
++				if (frame.menu.practiceChapter)
++				{
++					if (ImGui::Button("Retry", ImVec2(84 * scale, 33 * scale)))
++						frame.action = KzgsPauseAction::RetryPractice;
++					if (frame.capture)
++						RememberButton(frame.capture->retryX, frame.capture->retryY);
++					ImGui::SameLine();
++				}
++				if (ImGui::Button("Quit Game", ImVec2(126 * scale, 33 * scale)))
++					frame.menu.confirmQuit = true;
++				if (frame.capture)
++					RememberButton(frame.capture->quitX, frame.capture->quitY);
++				if (!frame.menu.practiceChapter)
++				{
++					ImGui::SameLine();
++					ImGui::AlignTextToFramePadding();
++					ImGui::TextDisabled("Esc  Resume");
++				}
++			}
++		}
++		ImGui::End();
++		ImGui::PopFont();
++		style = saved_style;
++	}
++}
+ 
+ static void UpdateDisplaySize()
+ {
+@@ -39,6 +486,21 @@ bool ImGuiManager::Initialize()
+ 	io.DisplayFramebufferScale = ImVec2(1, 1);
+ 	UpdateDisplaySize();
+ 	io.Fonts->AddFontDefault();
++	s_pause_font = io.Fonts->AddFontDefaultVector();
++	s_pause_heading = s_pause_font;
++#ifdef _WIN32
++	if (const char* windows = std::getenv("WINDIR"))
++	{
++		const auto fonts = std::filesystem::path(windows) / "Fonts";
++		const auto local_font = [&](const char* filename, ImFont* fallback) {
++			const auto path = fonts / filename;
++			std::error_code error;
++			return std::filesystem::is_regular_file(path, error) ? io.Fonts->AddFontFromFileTTF(path.string().c_str()) : fallback;
++		};
++		s_pause_font = local_font("ARIALN.TTF", s_pause_font);
++		s_pause_heading = local_font("georgiab.ttf", s_pause_font);
++	}
++#endif
+ 	s_last_render_time.Reset();
+ 	NewFrame();
+ 	return true;
+@@ -55,6 +517,8 @@ void ImGuiManager::Shutdown(bool clear_state)
+ 		g_gs_device->DestroyImGuiTextures();
+ 	if (ImGui::GetCurrentContext())
+ 		ImGui::DestroyContext();
++	s_pause_font = nullptr;
++	s_pause_heading = nullptr;
+ }
+ 
+ void ImGuiManager::WindowResized()
+@@ -83,8 +547,87 @@ void ImGuiManager::SkipFrame()
+ // calls gives the presented frame rate.
+ std::atomic<bool> g_kzgs_show_fps{false};
+ 
++KzgsPauseAction kzgsPresentPauseMenu(KzgsPauseSettings& settings, KzgsPauseMenuState& menu, const KzgsPauseInput& input,
++	KzgsPauseCapture* capture)
++{
++	PauseFrame frame{settings, menu, input, capture};
++	kzgs::RunOnGSThread([&] {
++		if (!ImGui::GetCurrentContext())
++			return;
++		ImGuiIO& io = ImGui::GetIO();
++		io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
++		io.AddMousePosEvent(input.x, input.y);
++		io.AddMouseButtonEvent(0, input.click);
++		if (input.wheel)
++			io.AddMouseWheelEvent(0, input.wheel);
++		constexpr ImGuiKey keys[] = {ImGuiKey_Tab, ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow,
++			ImGuiKey_DownArrow, ImGuiKey_Enter, ImGuiKey_Space, ImGuiMod_Shift};
++		for (size_t i = 0; i < input.keys.size(); ++i)
++			io.AddKeyEvent(keys[i], input.keys[i]);
++		io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
++		if (input.gamepad)
++			io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
++		else
++			io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
++		constexpr ImGuiKey pad[] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
++			ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight,
++			ImGuiKey_GamepadL1, ImGuiKey_GamepadR1};
++		for (size_t i = 0; i < input.pad.size(); ++i)
++			io.AddKeyEvent(pad[i], input.pad[i]);
++		// EndPresentFrame starts the next ImGui frame and consumes queued events.
++		// Keep every menu frame consecutive so drags and button releases retain their active widget.
++		if (input.opening)
++			ImGui::SetNextWindowFocus();
++		s_pause_frame = &frame;
++		if (capture && kzgs::PresentCapture(&CapturePauseFrame))
++			s_pause_capture = capture;
++		GSPresentCurrentFrame();
++		if (s_pause_capture)
++		{
++			kzgs::PresentCapture(nullptr);
++			s_pause_capture = nullptr;
++		}
++		s_pause_frame = nullptr;
++	});
++	return frame.action;
++}
++
++void kzgsSetArcadeCrosshair(int seat, int style, float x, float y)
++{
++	const uint64_t value = style < 0 ? 0u : (static_cast<uint64_t>(style + 1) << 32) |
++		(static_cast<uint64_t>(std::clamp(x, 0.0f, 1.0f) * 65535.0f) << 16) |
++		static_cast<uint64_t>(std::clamp(y, 0.0f, 1.0f) * 65535.0f);
++	s_crosshairs[seat].store(value, std::memory_order_relaxed);
++}
++
++void kzgsSetLightGunSetup(int player)
++{
++	s_lightgun_setup.store(player, std::memory_order_relaxed);
++}
++
++void kzgsDismissPauseMenu()
++{
++	kzgs::RunOnGSThread([] {
++		if (!ImGui::GetCurrentContext())
++			return;
++		ImGuiIO& io = ImGui::GetIO();
++		io.ClearEventsQueue();
++		io.ClearInputKeys();
++		io.ClearInputMouse();
++		io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
++		io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
++	});
++}
++
+ void ImGuiManager::RenderOSD()
+ {
++	if (s_pause_frame)
++	{
++		DrawPauseMenu(*s_pause_frame);
++		return;
++	}
++	DrawArcadeCrosshairs();
++	DrawLightGunSetup();
+ 	if (!g_kzgs_show_fps.load(std::memory_order_relaxed))
+ 		return;
+ 	static Common::Timer s_timer;
+diff --git a/ext/kzgs/src/kz_present11.cpp b/ext/kzgs/src/kz_present11.cpp
+index 0d5710c..8375f61 100644
+--- a/ext/kzgs/src/kz_present11.cpp
++++ b/ext/kzgs/src/kz_present11.cpp
+@@ -32,10 +32,24 @@ namespace
+ 	void** s_origVtable = nullptr;
+ 	void** s_vtableCopy = nullptr;
+ 	void*** s_object = nullptr; // the swap chain object whose vptr we switched
++	wil::com_ptr_nothrow<IDXGISwapChain1> s_hooked_swap_chain;
+ 	PresentFn s_origPresent = nullptr;
+ 	kzgs::PresentSink s_sink = nullptr;
+ 	std::vector<uint8_t> s_rgba;
+ 
++	void RemovePresentHook()
++	{
++		if (s_object && *s_object == s_vtableCopy)
++			*s_object = s_origVtable;
++		delete[] s_vtableCopy;
++		s_vtableCopy = nullptr;
++		s_object = nullptr;
++		s_origVtable = nullptr;
++		s_origPresent = nullptr;
++		s_sink = nullptr;
++		s_hooked_swap_chain.reset();
++	}
++
+ 	void Capture(IDXGISwapChain* sc)
+ 	{
+ 		wil::com_ptr_nothrow<ID3D11Texture2D> bb;
+@@ -97,26 +111,30 @@ namespace kzgs
+ {
+ 	bool PresentCapture(PresentSink sink)
+ 	{
+-		s_sink = sink;
++		if (!sink)
++		{
++			RemovePresentHook();
++			return true;
++		}
+ 		auto* dev = g_gs_device ? dynamic_cast<GSDevice11*>(g_gs_device.get()) : nullptr;
+ 		if (!dev || !dev->m_swap_chain)
+ 			return false;
+ 		void*** obj = reinterpret_cast<void***>(dev->m_swap_chain.get());
+-		if (sink)
++		if (s_object == obj && *obj == s_vtableCopy)
+ 		{
+-			if (s_object == obj && *obj == s_vtableCopy)
+-				return true;
+-			if (s_object && *s_object == s_vtableCopy)
+-				*s_object = s_origVtable;
+-			delete[] s_vtableCopy;
+-			s_object = obj;
+-			s_origVtable = *obj;
+-			s_vtableCopy = new void*[32];
+-			std::memcpy(s_vtableCopy, s_origVtable, 32 * sizeof(void*));
+-			s_origPresent = reinterpret_cast<PresentFn>(s_origVtable[8]);
+-			s_vtableCopy[8] = reinterpret_cast<void*>(&HookPresent);
+-			*obj = s_vtableCopy;
++			s_sink = sink;
++			return true;
+ 		}
++		RemovePresentHook();
++		s_hooked_swap_chain = dev->m_swap_chain;
++		s_sink = sink;
++		s_object = obj;
++		s_origVtable = *obj;
++		s_vtableCopy = new void*[32];
++		std::memcpy(s_vtableCopy, s_origVtable, 32 * sizeof(void*));
++		s_origPresent = reinterpret_cast<PresentFn>(s_origVtable[8]);
++		s_vtableCopy[8] = reinterpret_cast<void*>(&HookPresent);
++		*obj = s_vtableCopy;
+ 		return true;
+ 	}
+ } // namespace kzgs
+diff --git a/ext/kzgs/src/kzgs.cpp b/ext/kzgs/src/kzgs.cpp
+index 43ccb8c..9503633 100644
+--- a/ext/kzgs/src/kzgs.cpp
++++ b/ext/kzgs/src/kzgs.cpp
+@@ -647,16 +647,14 @@ namespace
+ 					Trace(2, static_cast<u32>(s_trace_idle_ns / 1000)); // idle time (us) since the previous frame
+ 					s_trace_idle_ns = 0;
+ 					Trace(3);
+-					LARGE_INTEGER t0, t1, fq;
+-					if (s_present_log_path) QueryPerformanceCounter(&t0);
++					const s64 start_ns = s_present_log_path ? StatNowNs() : 0;
+ 					s_cur_field = static_cast<int>(hdr.a);
+ 					ApplyFrameAspect((hdr.b & 2u) != 0);
+ 					GSvsync(hdr.a, (hdr.b & 1u) != 0);
+ 					if (s_present_log_path)
+ 					{
+-						QueryPerformanceCounter(&t1);
+-						QueryPerformanceFrequency(&fq);
+-						s_present_log.push_back({static_cast<long long>(t1.QuadPart * 1000000000ll / fq.QuadPart), static_cast<long long>(hdr.a), static_cast<long long>((t1.QuadPart - t0.QuadPart) * 1000000ll / fq.QuadPart)});
++						const s64 finish_ns = StatNowNs();
++						s_present_log.push_back({finish_ns, static_cast<long long>(hdr.a), (finish_ns - start_ns) / 1000});
+ 					}
+ 					FakeFifoPresent();
+ 					ExternalCapPresent();
+diff --git a/ext/kzgs/include/kzgs_pause_menu.h b/ext/kzgs/include/kzgs_pause_menu.h
+new file mode 100644
+index 0000000..6cd2e50
+--- /dev/null
++++ b/ext/kzgs/include/kzgs_pause_menu.h
+@@ -0,0 +1,143 @@
++#pragma once
++
++#include <array>
++#include <vector>
++#include <cstdint>
++#include <string_view>
++
++namespace vpn3
++{
++	enum Control { Shoot, Reload, Coin, Start, Fullscreen, Screenshot, ControlCount };
++	struct ControlBinding
++	{
++		const char* id;
++		const char* environment;
++		const char* label;
++		int defaultKey;
++	};
++	inline constexpr std::array<ControlBinding, ControlCount> controlBindings{{
++		{"shoot", "VPN3_BIND_SHOOT", "Shoot", -1},
++		{"reload", "VPN3_BIND_RELOAD", "Reload", -2},
++		{"coin", "VPN3_BIND_COIN", "Insert coin", 53},
++		{"start", "VPN3_BIND_START", "Start", 257},
++		{"fullscreen", "VPN3_BIND_FULLSCREEN", "Fullscreen", 300},
++		{"screenshot", "VPN3_BIND_SCREENSHOT", "Screenshot", 301},
++	}};
++	inline constexpr std::array<std::string_view, 3> sights{"standard", "blue-circle", "red-square"};
++	enum PlayerMode { Automatic, MouseAndController, TwoLightGuns };
++	enum PadAction { PadShoot, PadReload, PadCoin, PadStart, PadPause, PadActionCount };
++	struct PadBinding
++	{
++		const char* id;
++		const char* environment;
++		const char* label;
++		const char* defaultLabel;
++		uint32_t defaultButtons;
++	};
++	inline constexpr const char* padButtonNames[] = {
++		"Default", "D-pad Up", "D-pad Right", "D-pad Down", "D-pad Left", "Y / Triangle",
++		"B / Circle", "A / Cross", "X / Square", "LB / L1", "LT / L2", "RB / R1", "RT / R2",
++		"View / Select", "Guide", "Start / Options", "L3", "R3"
++	};
++	inline constexpr int padButtonCount = sizeof(padButtonNames) / sizeof(padButtonNames[0]);
++	inline constexpr uint32_t padButtonMask(int button) { return button ? 1u << button : 0u; }
++	inline constexpr std::array<PadBinding, PadActionCount> padBindings{{
++		{"p2_shoot", "VPN3_P2_SHOOT", "Shoot", "Default (RT / A)", padButtonMask(12) | padButtonMask(7)},
++		{"p2_reload", "VPN3_P2_RELOAD", "Reload", "Default (LT / B)", padButtonMask(10) | padButtonMask(6)},
++		{"p2_coin", "VPN3_P2_COIN", "Insert coin", "Default (View)", padButtonMask(13)},
++		{"p2_start", "VPN3_P2_START", "Start", "Default (Start)", padButtonMask(15)},
++		{"p2_pause", "VPN3_P2_PAUSE", "Pause", "Default (Y)", padButtonMask(5)}
++	}};
++
++	inline constexpr uint32_t padActionMask(const std::array<int, PadActionCount>& buttons, PadAction action)
++	{
++		if (buttons[action])
++			return padButtonMask(buttons[action]);
++		uint32_t available = padBindings[action].defaultButtons;
++		for (int button : buttons)
++			available &= ~padButtonMask(button);
++		return available;
++	}
++
++	inline constexpr bool validBinding(int key)
++	{
++		return (key >= -3 && key <= -1) || key == 32 || (key >= 48 && key <= 57) ||
++			(key >= 65 && key <= 90) || (key >= 257 && key <= 269) ||
++			(key >= 290 && key <= 301) || (key >= 340 && key <= 342) || (key >= 344 && key <= 346);
++	}
++}
++
++struct KzgsPauseSettings
++{
++	int master = 100;
++	int music = 100;
++	int voice = 100;
++	int effects = 100;
++	int crt = 0;
++	bool fxaa = false;
++	int af = 0;
++	int border = 0;
++	bool showFps = false;
++	int resolution = 0;
++	int sight = 0;
++	std::array<int, vpn3::ControlCount> bindings{-1, -2, 53, 257, 300, 301};
++	int playerMode = 0;
++	int p2Sight = 2;
++	std::array<int, vpn3::PadActionCount> p2Buttons{};
++
++	bool operator==(const KzgsPauseSettings&) const = default;
++};
++
++struct KzgsPauseMenuState
++{
++	int binding = vpn3::ControlCount;
++	int conflict = vpn3::ControlCount;
++	bool unsupportedBinding = false;
++	bool confirmQuit = false;
++	int practiceChapter = 0;
++};
++
++struct KzgsPauseInput
++{
++	enum Key { Tab, Left, Right, Up, Down, Enter, Space, Shift, Count };
++	enum Pad { PadLeft, PadRight, PadUp, PadDown, PadAccept, PadBack, PadPrevious, PadNext, PadCount };
++	std::array<bool, Count> keys{};
++	std::array<bool, PadCount> pad{};
++	float x = -1;
++	float y = -1;
++	float wheel = 0;
++	bool click = false;
++	bool opening = false;
++	int binding = 0;
++	bool cancel = false;
++	bool gamepad = false;
++};
++
++struct KzgsPauseCapture
++{
++	struct FaderDrag
++	{
++		float startX = -1;
++		float targetX = -1;
++		float y = -1;
++	};
++	std::vector<uint8_t> pixels;
++	int width = 0;
++	int height = 0;
++	float resumeX = -1;
++	float resumeY = -1;
++	float quitX = -1;
++	float quitY = -1;
++	float retryX = -1;
++	float retryY = -1;
++	FaderDrag masterDrag;
++};
++
++enum class KzgsPauseAction { None, Resume, Quit, RetryPractice };
++
++// Redraw the existing game frame and menu without submitting a guest vblank.
++KzgsPauseAction kzgsPresentPauseMenu(KzgsPauseSettings& settings, KzgsPauseMenuState& menu, const KzgsPauseInput& input,
++	KzgsPauseCapture* capture = nullptr);
++void kzgsDismissPauseMenu();
++void kzgsSetArcadeCrosshair(int seat, int style = -1, float x = 0, float y = 0);
++void kzgsSetLightGunSetup(int player);
+diff --git a/ext/kzgs/include/vpn3_crt.h b/ext/kzgs/include/vpn3_crt.h
+new file mode 100644
+index 0000000..f8dc941
+--- /dev/null
++++ b/ext/kzgs/include/vpn3_crt.h
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include <atomic>
++#include <array>
++#include <cstdlib>
++#include <string_view>
++
++namespace vpn3
++{
++    struct CrtProfile
++    {
++        std::string_view id;
++        const char* label;
++        int warpX, warpY;
++        int glow, bleed, scanlines, mask, vignette;
++    };
++
++    inline constexpr std::array<CrtProfile, 4> crtProfiles{{
++        {"off", "Off", 0, 0, 0, 0, 0, 0, 0},
++        {"arcade", "Arcade CRT", 26, 38, 100, 100, 100, 100, 100},
++        {"soft", "Soft CRT", 16, 24, 130, 170, 53, 38, 63},
++        {"sharp", "Sharp CRT", 0, 0, 32, 18, 110, 117, 44},
++    }};
++
++    inline std::atomic<int>& arcadeCrtSetting()
++    {
++        static std::atomic<int> selected{[] {
++            const char *profile = std::getenv("VPN3_CRT");
++            if (profile)
++                for (int i = 1; i < static_cast<int>(crtProfiles.size()); ++i)
++                    if (crtProfiles[i].id == profile)
++                        return i;
++            return 0;
++        }()};
++        return selected;
++    }
++
++    inline bool arcadeCrtEnabled()
++    {
++        return arcadeCrtSetting().load(std::memory_order_relaxed) != 0;
++    }
++}
+diff --git a/ext/kzgs/include/vpn3_lightgun_frame.h b/ext/kzgs/include/vpn3_lightgun_frame.h
+new file mode 100644
+index 0000000..c438c87
+--- /dev/null
++++ b/ext/kzgs/include/vpn3_lightgun_frame.h
+@@ -0,0 +1,53 @@
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <cstdlib>
++
++namespace vpn3
++{
++struct LightgunFrame
++{
++    int black, white;
++    int x, y, width, height;
++};
++
++inline std::atomic<int>& lightgunBorderSetting()
++{
++    static std::atomic<int> strength{[] {
++        const char* value = std::getenv("VPN3_SINDEN_BORDER");
++        if (!value)
++            return 0;
++        const int percent = std::atoi(value);
++        return percent == 100 || percent == 150 ? percent : 0;
++    }()};
++    return strength;
++}
++
++inline int lightgunBorderStrength()
++{
++    return lightgunBorderSetting().load(std::memory_order_relaxed);
++}
++
++inline std::atomic<int>& lightgunAspectWidth()
++{
++    static std::atomic<int> width{4};
++    return width;
++}
++
++inline LightgunFrame lightgunFrame(int width, int height, int strength)
++{
++    if (!strength || width < 32 || height < 32)
++        return {};
++    const int unit = std::min(width, height);
++    const int black = std::max(1, (unit * 3 + 50) / 100);
++    const int white = std::max(1, (unit * strength * 2 + 5000) / 10000);
++    const int padding = black + white;
++    const int ratioWidth = lightgunAspectWidth().load(std::memory_order_relaxed);
++    const int ratioHeight = ratioWidth == 4 ? 3 : 9;
++    const int scale = std::min((width - 2 * padding) / ratioWidth, (height - 2 * padding) / ratioHeight);
++    const int imageWidth = ratioWidth * scale;
++    const int imageHeight = ratioHeight * scale;
++    return {black, white, (width - imageWidth) / 2, (height - imageHeight) / 2, imageWidth, imageHeight};
++}
++}
+diff --git a/ext/kzgs/shim/include/kzgs_vpn3_crt.h b/ext/kzgs/shim/include/kzgs_vpn3_crt.h
+new file mode 100644
+index 0000000..5604f62
+--- /dev/null
++++ b/ext/kzgs/shim/include/kzgs_vpn3_crt.h
+@@ -0,0 +1,2 @@
++#pragma once
++#include "../../include/vpn3_crt.h"
+diff --git a/ext/kzgs/shim/include/kzgs_vpn3_lightgun_frame.h b/ext/kzgs/shim/include/kzgs_vpn3_lightgun_frame.h
+new file mode 100644
+index 0000000..058049a
+--- /dev/null
++++ b/ext/kzgs/shim/include/kzgs_vpn3_lightgun_frame.h
+@@ -0,0 +1,2 @@
++#pragma once
++#include "../../include/vpn3_lightgun_frame.h"

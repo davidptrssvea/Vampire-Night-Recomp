@@ -1,0 +1,147 @@
+"""Capture the native resource commands needed when a boss room starts cold."""
+
+import argparse
+import csv
+import re
+import struct
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent
+GAME = ROOT / "vpn3-prototype-run"
+EVENT_BASE = 0x01FC0000
+CHECKPOINTS = (
+    (2, 2, None), (36, 1, None), (10, 4, None), (5, 2, None), (5, 1, None),
+    # Chapter 6's first boss entrance is partway through a longer event.
+    (0, 1, 0x01FE4970),
+)
+LIST_COMMANDS = {"OSKNAME", "FANI", "FAMOT"}
+STAGE_COMMANDS = {"BGTB", "SKYKD", "SKYDSP", "SNOWDISP", "FOGCTRL", "LIGHTCTRL"}
+
+
+def campaign_trace(symbols, campaign):
+    handler_names = {
+        int(pc, 16): name for name, pc in re.findall(r"^(\w+)__13EventCtrlTaskFv,0x([\da-f]+)", symbols, re.M)
+    }
+    return [(handler_names.get(int(handler, 16)), int(address, 16))
+            for handler, address in re.findall(r"event handler=([\da-f]+) command=([\da-f]+) frame=\d+",
+                                               campaign.read_text(errors="replace"))]
+
+
+def build(events, trace, destination, *, binary=False):
+
+    def word(address):
+        offset = address - EVENT_BASE
+        if not 0 <= offset < len(events) - 3:
+            raise ValueError(f"Invalid event address {address:#x}")
+        return struct.unpack_from("<I", events, offset)[0]
+
+    recipes = []
+    for chapter, (phase, step, resume) in enumerate(CHECKPOINTS, 1):
+        stage = word(EVENT_BASE + (chapter - 1) * 4)
+        start = word(word(stage))
+        steps = word(stage + phase * 4)
+        checkpoint = word(steps + step * 4)
+        tail = 0
+        if resume is not None:
+            next_event = word(steps + (step + 1) * 4)
+            if not checkpoint < resume < next_event or word(next_event - 4) != 0x37:
+                raise ValueError(f"Chapter {chapter}'s boss entrance does not end at NEXTEV")
+            tail = (next_event - resume) // 4
+        opening = next(i for i, (_, address) in enumerate(trace) if address == start)
+        end = next(i for i in range(opening, len(trace)) if trace[i][1] == (resume or checkpoint))
+        resident = {}
+        setup = {}
+        for index in range(opening, end):
+            name, address = trace[index]
+            if not name:
+                continue
+            opcode = word(address)
+            if name == "ENTRYSTGDATA":
+                resident["stage", 0] = (index, [opcode])
+            elif name.startswith(("ENTRY", "FREE")):
+                entering = name.startswith("ENTRY")
+                kind = name[5 if entering else 4:]
+                pointer = address + 4
+                while True:
+                    resource = word(pointer)
+                    if kind in LIST_COMMANDS and resource == 0xFFFFFFFF:
+                        break
+                    key = (kind, resource)
+                    if entering:
+                        command = [opcode, resource]
+                        if kind in LIST_COMMANDS:
+                            command.append(0xFFFFFFFF)
+                        if kind == "SNDPK":
+                            command.extend((word(address + 8), word(address + 12)))
+                        resident[key] = (index, command)
+                    else:
+                        resident.pop(key, None)
+                    if kind not in LIST_COMMANDS:
+                        break
+                    pointer += 4
+            elif name in STAGE_COMMANDS:
+                # Light and fog subcommands have different argument widths. Keep the
+                # full native command and use the next command's address as its end.
+                length = (trace[index + 1][1] - address) // 4
+                if 2 <= length <= 12:
+                    key = (name, word(address + 4) if name in {"FOGCTRL", "LIGHTCTRL"} else 0)
+                    setup[key] = (index, [word(address + i * 4) for i in range(length)])
+
+        commands = [0x36]
+        if chapter > 1:
+            commands.extend((0x6B, chapter + 1, 0x6C, chapter + 1))
+        for count, (_, command) in enumerate(sorted(resident.values(), key=lambda entry: entry[0]), 1):
+            commands.extend(command)
+            if count % 16 == 0:
+                commands.append(0x1B)
+        commands.append(0x1B)
+        for _, command in sorted(setup.values(), key=lambda entry: entry[0]):
+            commands.extend(command)
+        commands.extend((0x35, 1))
+        if not tail:
+            commands.append(0x37)
+        recipes.append((chapter, phase, step, checkpoint, resume or 0, tail, commands))
+
+    if binary:
+        with destination.open("wb") as file:
+            file.write(b"VPN3BOSS")
+            for _, phase, step, entry, tail, tail_words, commands in recipes:
+                file.write(struct.pack("<6I", phase, step, entry, tail, tail_words, len(commands)))
+                file.write(struct.pack(f"<{len(commands)}I", *commands))
+        return
+
+    lines = ["#pragma once", "", "// Generated by work/build_vpn3_boss_practice.py from the export event table",
+             "// and a completed native campaign. The game executes these loader commands.",
+             "#include <cstdint>", "#include <span>", "", "namespace vpn3", "{",
+             "struct BossCheckpoint", "{", "    uint8_t phase;", "    uint8_t event;",
+             "    uint32_t entry;", "    uint32_t tail;", "    uint32_t tailWords;",
+             "    std::span<const uint32_t> setup;", "};", ""]
+    for chapter, _, _, _, _, _, commands in recipes:
+        lines.append(f"inline constexpr uint32_t bossChapter{chapter}Setup[] = {{")
+        for i in range(0, len(commands), 10):
+            lines.append("    " + ", ".join(f"0x{value:x}u" for value in commands[i:i + 10]) + ",")
+        lines.extend(("};", ""))
+    lines.append("inline constexpr BossCheckpoint bossCheckpoints[] = {")
+    for chapter, phase, step, entry, tail, tail_words, _ in recipes:
+        lines.append(f"    {{{phase}, {step}, 0x{entry:x}u, 0x{tail:x}u, {tail_words}, bossChapter{chapter}Setup}},")
+    lines.extend(("};", "}", ""))
+    result = "\n".join(lines)
+    if not destination.is_file() or destination.read_text(encoding="utf-8") != result:
+        destination.write_text(result, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--events", type=Path, default=GAME / "mc0/EVTBL")
+    parser.add_argument("--trace", type=Path, help="Event handler and address index from a campaign")
+    parser.add_argument("--out", type=Path, default=ROOT / "ps2recomp-upstream/ps2xRuntime/src/lib/vpn3_boss_practice.h")
+    parser.add_argument("--binary", action="store_true", help="Write the locally extracted data for the portable host")
+    options = parser.parse_args()
+    if options.trace:
+        with options.trace.open(encoding="utf-8", newline="") as entries:
+            trace = [(name, int(address, 16)) for name, address in csv.reader(entries)]
+    else:
+        trace = campaign_trace((GAME / "vpn3-gamemod-functions.csv").read_text(),
+                               GAME / "hidden-upstream-smoke/v6-wide-performance/campaign-16x9-4k/run.log")
+    build(options.events.read_bytes(), trace, options.out, binary=options.binary)
