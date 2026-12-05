@@ -1,0 +1,477 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+index 8bbe0c6..55ff3ea 100644
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -429,6 +429,7 @@ public:
+     std::atomic<bool> m_path3Masked{false};
+     uint32_t m_vif1PendingPath2ImageQwc = 0u;
+     bool m_vif1PendingPath2DirectHl = false;
++    bool m_vpn3MfifoDiscarding = false;
+     std::vector<uint8_t> m_vif1PendingCommandBytes;
+     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
+ 
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 2864dd9..b276fee 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -8,6 +8,7 @@
+ #include <limits>
+ #include <stdexcept>
+ #include <algorithm>
++#include <cstdlib>
+ #include <optional>
+ #include <string>
+ #include <vector>
+@@ -369,6 +370,7 @@ bool PS2Memory::initialize(size_t ramSize)
+     m_path3MaskedFifo.clear();
+     m_vif1PendingPath2ImageQwc = 0u;
+     m_vif1PendingPath2DirectHl = false;
++    m_vpn3MfifoDiscarding = false;
+     m_vif1PendingCommandBytes.clear();
+     resetEeTimers();
+ 
+@@ -1319,6 +1321,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+ 
+     m_ioRegisters[address] = value;
+ 
++    if (address == 0x1000E000u && (value & 0xCu) != 8u && m_vpn3MfifoDiscarding)
++    {
++        m_vpn3MfifoDiscarding = false;
++        m_stalledDrainChannel = 0u;
++    }
++
+     if (address >= 0x10003C00u && address < 0x10003E00u)
+     {
+         m_vifWriteCount.fetch_add(1, std::memory_order_relaxed);
+@@ -1450,6 +1458,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                                                          readIORegister(0x1000E040u))
+                                           : std::nullopt;
+                     const uint32_t fifoWrite = fifo ? readIORegister(kSprFromDma + 0x10u) : 0u;
++                    static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
+                     uint32_t tagAddr = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x30]);
+                     uint32_t asr0 = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x40]);
+                     uint32_t asr1 = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x50]);
+@@ -1562,6 +1571,27 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                         uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
+                         uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
+                         const bool inlinePayload = id == 1u || id == 2u || id >= 5u;
++                        if (vpn3Arcade && tagInFifo && (tag & 0x03FF0000u) != 0u)
++                        {
++                            // A mesh payload has been mistaken for a DMA tag. Its QWC can be
++                            // larger than the ring, wedging both the writer and the reader.
++                            ps2Vif1Barrier(Vif1BarrierReason::SyncTransfer);
++                            m_vif1PendingCommandBytes.clear();
++                            m_vif1PendingPath2ImageQwc = 0u;
++                            m_vif1PendingPath2DirectHl = false;
++                            m_vpn3MfifoDiscarding = true;
++                            m_stalledDrainChannel = channelBase;
++                            m_ioRegisters[channelBase + 0x30u] = fifoWrite;
++                            ps2ChainBufferRecycle(std::move(chainBuf));
++                            static unsigned reports = 0u;
++                            if (reports < 12u)
++                            {
++                                ++reports;
++                                std::fprintf(stderr, "[VIF1 MFIFO] discarded damaged frame at %08x (tag %016llx, writer %08x)\n",
++                                             currentTagAddr, static_cast<unsigned long long>(tag), fifoWrite);
++                            }
++                            return true;
++                        }
+                         if (tagInFifo && inlinePayload && fifoAvailable < (static_cast<uint32_t>(tagQwc) + 1u) * 16u)
+                         {
+                             stalled = true;
+@@ -1809,8 +1839,26 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
+     completeDmacChannel(channelBase, fromScratchpad ? 8u : 9u);
+     if (fromScratchpad)
+         advanceDmaStallAddress(kStallSourceFromSpr, mainOffset + byteCount);
+-    if (fifo && (m_ioRegisters[kVif1Dma] & 0x100u) != 0u)
+-        writeIORegister(kVif1Dma, m_ioRegisters[kVif1Dma]);
++    if (fifo)
++    {
++        if (!m_vpn3MfifoDiscarding && (m_ioRegisters[kVif1Dma] & 0x100u) != 0u)
++            writeIORegister(kVif1Dma, m_ioRegisters[kVif1Dma]);
++        if (m_vpn3MfifoDiscarding)
++        {
++            // Vampire Night closes every frame with a separate zero-length END tag.
++            // Release the ring as it is filled, then complete on that frame boundary.
++            m_ioRegisters[kVif1Dma + 0x30u] = m_ioRegisters[channelBase + 0x10u];
++            uint32_t endTag[4]{};
++            if (byteCount == sizeof(endTag))
++                std::memcpy(endTag, m_rdram + mainOffset, sizeof(endTag));
++            if (endTag[0] == 0x70000000u && endTag[1] == 0u && endTag[2] == 0u && endTag[3] == 0u)
++            {
++                m_vpn3MfifoDiscarding = false;
++                m_stalledDrainChannel = 0u;
++                completeDmacChannel(kVif1Dma, 1u);
++            }
++        }
++    }
+     return true;
+ }
+ 
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 9dcc55b..7a2745f 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -545,6 +545,7 @@ namespace
+         }
+ 
+         bool active = false;
++        bool discardContinuation = false;
+         uint64_t codeGeneration = UINT64_MAX;
+         PS2Memory *sharedMemory = nullptr;
+         uint8_t *savedData = nullptr;
+@@ -561,6 +562,12 @@ namespace
+         thread_local CompiledVu1 backend(memory);
+         if (!backend.active)
+             return false;
++        if (backend.discardContinuation)
++        {
++            if (pc == UINT32_MAX)
++                return true;
++            backend.discardContinuation = false;
++        }
+ 
+         static_assert(PS2_VU1_CODE_SIZE == kKzvuCodeSize && PS2_VU1_DATA_SIZE == kKzvuDataSize);
+         static const bool shareWorkerData = std::getenv("PS2X_VIF1_SHARE_VU_RAM") != nullptr;
+@@ -580,6 +587,20 @@ namespace
+         kzvuSetTop(top, itop);
+         kzvuSetFBRST(fbrst);
+         kzvuExecute(pc, 65536u); // UINT32_MAX means MSCNT, at the retained TPC.
++        static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
++        if (vpn3Arcade && kzvuRunning())
++        {
++            // Damage from a timed-out program must stop before VIF reuses its memory.
++            kzvuAbort();
++            backend.discardContinuation = true;
++            static thread_local unsigned reports = 0;
++            if (reports < 12)
++            {
++                ++reports;
++                std::fprintf(stderr, "[VU1] discarded an over-budget program at %08x (TOP=%03x ITOP=%03x)\n",
++                             pc, top, itop);
++            }
++        }
+         if (!backend.sharedMemory)
+             std::memcpy(memory.getVU1Data(), kzvuDataMem(), PS2_VU1_DATA_SIZE);
+         vpuStat = (vpuStat & ~0x0600u) | (kzvuVpuStat() & 0x0600u);
+@@ -3502,6 +3523,35 @@ void PS2Runtime::postEeEvent(EeEvent event)
+ 
+ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+ {
++    const bool due = m_eeScheduler->checkpointDue(cycles);
++
++    // nlObjPutModifyParam deliberately spins on a nonpositive strip length.
++    // The alpha-only caller can finish without modifying the rejected strip.
++    static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
++    if (due && vpn3Arcade)
++    {
++        auto* context = m_eeScheduler->currentContext();
++        if (context && context->pc == 0x1765D0u)
++        {
++            constexpr uint32_t savedRaOffset = 112u;
++            const uint32_t stack = getRegU32(context, 29) & PS2_RAM_MASK;
++            const uint8_t *ram = m_memory.getRDRAM();
++            if (stack <= PS2_RAM_SIZE - savedRaOffset - sizeof(uint32_t) &&
++                readVpn3Word(ram, stack + savedRaOffset) == 0x1748DCu &&
++                readVpn3Word(ram, 0x1765D0u) == 0x1000FFFFu)
++            {
++                static bool reported = false;
++                if (!reported)
++                {
++                    std::fprintf(stderr, "[VPN3 MODEL] skipped invalid alpha strip at %08x (length %08x)\n",
++                                 getRegU32(context, 16), getRegU32(context, 3));
++                    reported = true;
++                }
++                context->pc = 0x176648u;
++            }
++        }
++    }
++
+     static const bool traceModel = std::getenv("VPN3_TRACE_MODEL") != nullptr;
+     static bool modelReported = false;
+     if (traceModel && !modelReported)
+@@ -3525,7 +3575,7 @@ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+             modelReported = true;
+         }
+     }
+-    return m_eeScheduler->checkpointDue(cycles);
++    return due;
+ }
+ 
+ [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index b080814..38d709f 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -2,6 +2,8 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_vif1_worker.h"
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <immintrin.h>
+ 
+@@ -409,11 +411,48 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         data = joined.data();
+         sizeBytes = static_cast<uint32_t>(joined.size());
+     }
++    static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
+     uint32_t pos = 0;
+     const auto deferCommand = [&](uint32_t offset)
+     {
+         m_vif1PendingCommandBytes.assign(data + offset, data + sizeBytes);
+     };
++    const auto advanceVu1Buffers = [&]()
++    {
++        vif1_regs.top = vif1_regs.tops & 0x3FFu;
++        vif1_regs.itop = vif1_regs.itops & 0x3FFu;
++        const bool dbf = (vif1_regs.stat & (1u << 7)) != 0u;
++        vif1_regs.tops = (vif1_regs.base + (dbf ? 0u : vif1_regs.ofst)) & 0x3FFu;
++        vif1_regs.stat ^= (1u << 7);
++    };
++    const auto nextMeshBatch = [&](uint32_t offset)
++    {
++        const auto word = [&](uint32_t address)
++        {
++            uint32_t value;
++            std::memcpy(&value, data + address, sizeof(value));
++            return value;
++        };
++        // Vampire Night begins each of these batches with a new header and
++        // vertex data, immediately after the previous batch's MSCAL.
++        for (uint32_t i = offset; i + 44u <= sizeBytes; i += 4u)
++        {
++            if (word(i) != 0x01000404u)
++                continue;
++            uint32_t call = i + 4u;
++            while (call < i + 32u && call + 40u <= sizeBytes && word(call) == 0u)
++                call += 4u;
++            if (call + 40u > sizeBytes || word(call) != 0x14000004u)
++                continue;
++            const uint32_t header = call + 4u;
++            const uint32_t vertices = word(header + 4u);
++            if (word(header) == 0x60048000u && vertices != 0u && vertices <= 0xFFu &&
++                word(header + 20u) == 0x01000105u && word(header + 24u) == 0x20000000u &&
++                word(header + 28u) == 0x40404040u && word(header + 32u) == (0x78008004u | (vertices << 16u)))
++                return header;
++        }
++        return sizeBytes;
++    };
+     const auto submitImageContinuation = [&](const uint8_t *payload, uint32_t availableQwc, bool directHl)
+     {
+         const uint32_t qwc = std::min(m_vif1PendingPath2ImageQwc, availableQwc);
+@@ -522,17 +561,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         {
+             uint32_t startPC = (uint32_t)imm * 8u;
+ 
+-            const uint32_t runTop = vif1_regs.tops & 0x3FFu;
+-            const uint32_t runItop = vif1_regs.itops & 0x3FFu;
+-            vif1_regs.top = runTop;
+-            vif1_regs.itop = runItop;
+-
+-            const bool dbf = (vif1_regs.stat & (1u << 7)) != 0u;
+-            if (dbf)
+-                vif1_regs.tops = vif1_regs.base & 0x3FFu;
+-            else
+-                vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
+-            vif1_regs.stat ^= (1u << 7); // toggle DBF
++            advanceVu1Buffers();
++            const uint32_t runTop = vif1_regs.top;
++            const uint32_t runItop = vif1_regs.itop;
+ 
+             if (!ps2Vif1Mscal(startPC, runTop, runItop) && m_vu1MscalCallback)
+                 m_vu1MscalCallback(startPC, runTop, runItop);
+@@ -540,17 +571,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         }
+         else if (opcode == VIF_MSCNT)
+         {
+-            const uint32_t runTop = vif1_regs.tops & 0x3FFu;
+-            const uint32_t runItop = vif1_regs.itops & 0x3FFu;
+-            vif1_regs.top = runTop;
+-            vif1_regs.itop = runItop;
+-
+-            const bool dbf = (vif1_regs.stat & (1u << 7)) != 0u;
+-            if (dbf)
+-                vif1_regs.tops = vif1_regs.base & 0x3FFu;
+-            else
+-                vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
+-            vif1_regs.stat ^= (1u << 7); // toggle DBF
++            advanceVu1Buffers();
++            const uint32_t runTop = vif1_regs.top;
++            const uint32_t runItop = vif1_regs.itop;
+ 
+             if (!ps2Vif1Mscnt(runTop, runItop) && m_vu1MscntCallback)
+                 m_vu1MscntCallback(runTop, runItop);
+@@ -947,9 +970,23 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             pos += totalBytes;
+             continue;
+         }
+-        else
++        else if (vpn3Arcade)
+         {
+-            continue;
++            // Payload bytes after the error cannot be interpreted as VIF commands.
++            const uint32_t resume = nextMeshBatch(pos);
++            static thread_local unsigned reports = 0;
++            if (reports < 12)
++            {
++                ++reports;
++                std::fprintf(stderr, "[VIF1] dropped damaged batch at %04x/%04x (code %08x, resume %04x)\n",
++                             commandOffset, sizeBytes, cmd, resume);
++            }
++            if (resume == sizeBytes)
++                return;
++
++            vif1_regs.cycle = 0x0404u;
++            advanceVu1Buffers(); // Account for the rejected batch's MSCAL without executing it.
++            pos = resume;
+         }
+     }
+ }
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -295,26 +295,6 @@
+             g_rpc_clients[clientPtr].sid = rpcId;
+         }
+ 
+-        if (!serverPtr && PS2IopTransport::canBindRpc(runtime, rpcId))
+-        {
+-            // EE-side servers and HLE routes need a descriptor in guest RAM.
+-            // With an emulated IOP, only publish it after the IRX has actually
+-            // registered the SID; cd->server == nullptr is the SDK's retry
+-            // signal while the IOP server thread is still starting.
+-            serverPtr = rpcAllocServerAddr(rdram);
+-            if (serverPtr)
+-            {
+-                t_SifRpcServerData *dummy = reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr));
+-                if (dummy)
+-                {
+-                    std::memset(dummy, 0, sizeof(*dummy));
+-                    dummy->sid = static_cast<int>(rpcId);
+-                }
+-                std::lock_guard<std::mutex> lock(g_rpc_mutex);
+-                g_rpc_servers[rpcId] = {rpcId, serverPtr};
+-            }
+-        }
+-
+         if (serverPtr)
+         {
+             t_SifRpcServerData *sd = reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr));
+@@ -322,16 +302,18 @@
+             client->buf = sd ? sd->buf : 0;
+             client->cbuf = sd ? sd->cbuf : 0;
+         }
+-        else
+-        {
+-            client->server = 0;
+-            client->buf = 0;
+-            client->cbuf = 0;
++        else if (PS2IopTransport::canBindRpc(runtime, rpcId))
++        {
++            // The SDK treats this remote address as a bind acknowledgement.
++            // IOP/HLE routing uses the SID, so no EE descriptor is needed.
++            // The old fixed EE pool can overlap the game's own allocations.
++            constexpr uint32_t remoteServerToken = 0x1FFFFFF0u;
++            client->server = remoteServerToken;
+         }
+ 
+         SifRpcDebugEvent event = makeRpcDebugEvent("BindRpc", ctx, runtime);
+         event.clientPtr = clientPtr;
+-        event.serverPtr = serverPtr;
++        event.serverPtr = client->server;
+         event.sid = rpcId;
+         event.mode = mode;
+         event.result = 0;
+@@ -484,6 +466,7 @@
+         client->hdr.mode = mode;
+ 
+         uint32_t sid = 0u;
++        uint32_t eeServerAddress = 0u;
+         {
+             std::lock_guard<std::mutex> lock(g_rpc_mutex);
+             auto &state = g_rpc_clients[clientPtr];
+@@ -496,14 +479,16 @@
+                 if (serverIt != g_rpc_servers.end() &&
+                     serverIt->second.sd_ptr != 0u)
+                 {
+-                    client->server = serverIt->second.sd_ptr;
++                    eeServerAddress = serverIt->second.sd_ptr;
++                    client->server = eeServerAddress;
+                 }
+             }
+         }
+ 
+         const uint32_t serverPtr = client->server;
+-        auto *server = serverPtr
+-                           ? reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr))
++        // Only a server registered by the EE owns a descriptor in EE RAM.
++        auto *server = eeServerAddress
++                           ? reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, eeServerAddress))
+                            : nullptr;
+         if (server)
+         {
+@@ -532,7 +517,7 @@
+         {
+             ps2x::iop::RpcRequest request{};
+             request.clientAddress = clientPtr;
+-            request.serverAddress = serverPtr;
++            request.serverAddress = eeServerAddress;
+             request.serverFunction = server ? server->func : 0u;
+             request.serverBuffer = server ? server->buf : 0u;
+             request.sid = sid;
+diff --git a/ps2xTest/src/ps2_sif_rpc_tests.cpp b/ps2xTest/src/ps2_sif_rpc_tests.cpp
+--- a/ps2xTest/src/ps2_sif_rpc_tests.cpp
++++ b/ps2xTest/src/ps2_sif_rpc_tests.cpp
+@@ -281,6 +281,50 @@
+                      "client server pointer must stay null until the emulated IRX registers its SID");
+         });
+ 
++        tc.Run("remote RPC leaves the arcade game's heap untouched", [](TestCase &t)
++        {
++            TestEnv env;
++            constexpr uint32_t path = 0x00021000u;
++            constexpr uint32_t client = 0x002178E0u;
++            constexpr uint32_t send = 0x00217940u;
++            constexpr uint32_t oldServerPool = 0x01F10000u;
++            constexpr uint32_t modelHeader = 0x01EED0B3u;
++            const char module[] = "rom0:LIBSD";
++            std::memcpy(env.rdram.data() + path, module, sizeof(module));
++            setRegU32(env.ctx, 4, path);
++            SifLoadModule(env.rdram.data(), &env.ctx, &env.runtime);
++            t.IsTrue(getRegS32(env.ctx, 2) > 0, "test requires an active LIBSD route");
++
++            std::array<uint8_t, 0x80> gameGeometry{};
++            gameGeometry.fill(0x54u);
++            // A word in the mesh at the old pool address looks like server->buf.
++            std::memcpy(gameGeometry.data() + 8u, &modelHeader, sizeof(modelHeader));
++            std::memcpy(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size());
++            setRegU32(env.ctx, 4, client);
++            setRegU32(env.ctx, 5, IOP_SID_LIBSD);
++            setRegU32(env.ctx, 6, 0u);
++            SifBindRpc(env.rdram.data(), &env.ctx, &env.runtime);
++            t.IsTrue(readGuestStruct<SifRpcClientData>(env.rdram.data(), client).server != 0u,
++                     "the SDK must see that the IOP server is bound");
++            t.IsTrue(std::memcmp(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size()) == 0,
++                     "binding must not allocate a descriptor on top of game geometry");
++
++            std::memcpy(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size());
++            std::array<uint8_t, 16> soundCommands{};
++            soundCommands.fill(0x40u);
++            std::memcpy(env.rdram.data() + send, soundCommands.data(), soundCommands.size());
++            setRegU32(env.ctx, 5, 0x282u);
++            setRegU32(env.ctx, 7, send);
++            setRegU32(env.ctx, 8, static_cast<uint32_t>(soundCommands.size()));
++            setRegU32(env.ctx, 29, K_STACK_ADDR);
++            SifCallRpc(env.rdram.data(), &env.ctx, &env.runtime);
++            t.IsTrue(std::memcmp(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size()) == 0,
++                     "remote calls must not write EE server metadata");
++            const std::array<uint8_t, 16> intactHeader{};
++            t.IsTrue(std::memcmp(env.rdram.data() + modelHeader, intactHeader.data(), intactHeader.size()) == 0,
++                     "remote calls must not copy audio commands through a word in game geometry");
++        });
++
+         tc.Run("register bind call updates descriptors and payload", [](TestCase &t)
+         {
+             TestEnv env;

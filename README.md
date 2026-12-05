@@ -1,6 +1,6 @@
 # Vampire Night Recomp
 
-**Linux Preview R3 EGL Test** is an x86-64 Linux test build. Follow the [Linux installation guide](README-LINUX.md) to start it from this package.
+**Linux Feature Preview R4** is an x86-64 Linux test build. Follow the [Linux installation guide](README-LINUX.md) to start it from this package.
 
 An unofficial Windows recompilation of the Namco System 246 arcade version of **Vampire Night**, using the **VPN3 Ver.B Export** build.
 

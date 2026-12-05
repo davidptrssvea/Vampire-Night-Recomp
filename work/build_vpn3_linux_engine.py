@@ -13,7 +13,7 @@ from build_vpn3_portable_host import write_guest_headers
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_TOOLCHAIN = "linux-native-engine-v5"
-ENGINE_STAMP = "linux-native-engine-v6"
+ENGINE_STAMP = "linux-native-engine-v7"
 DEPS = {
     "raylib": "RAYLIB",
     "libdwarf": "LIBDWARF",
@@ -82,6 +82,7 @@ def main():
     apply_source_patch(pcsx2, patches / "pcsx2-linux-vu-jump-cache.patch")
     extract(args.archives, "KillzoneRecomp", killzone, (patches / "kzvu-linux.patch",))
     apply_source_patch(killzone, patches / "kzvu-linux-gif.patch")
+    apply_source_patch(killzone, patches / "kzvu-abort.patch")
     if args.opengl:
         apply_source_patch(killzone, patches / "kzgs.patch")
         apply_source_patch(killzone, patches / "kzgs-linux.patch")
@@ -98,6 +99,7 @@ def main():
         apply_source_patch(pcsx2, patches / "pcsx2-linux-perf.patch")
         apply_source_patch(pcsx2, patches / "pcsx2-linux-display.patch")
         apply_source_patch(pcsx2, patches / "pcsx2-linux-pipeline-lifetime.patch")
+    apply_source_patch(ps2recomp, patches / "ps2recomp-vpn3-graphics.patch")
     for name in (*DEPS, "libchdr"):
         extract(args.archives, name, toolchain / name)
     engine = toolchain / "ps2recomp-vpn3-build"

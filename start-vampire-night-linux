@@ -145,7 +145,7 @@ def choose_dump(launcher):
     manual_button = ttk.Button(panel, text="Show manual file selection", command=toggle)
     manual_button.grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 12))
     media = (
-        ("dongle", "VPN3 Export Ver.B dongle", "NM00003 VPN3, Ver.B.ps2", "*.ps2 *.bin"),
+        ("dongle", "VPN3 Export Ver.B dongle", "vnight.zip or NM00003 VPN3, Ver.B.ps2", "*.zip *.ps2 *.bin"),
         ("disc", "Arcade CD-ROM (CHD v5)", "NM00003 VPN1 CD0 (CD-ROM).chd", "*.chd"),
         ("bios", "System 246 BIOS", "r27v1602f.8g or r27v1602f.7d", "*.8g *.7d *.bin *.rom"),
     )
@@ -251,7 +251,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     media = parser.add_argument_group("first-run game files")
     media.add_argument("--dump-folder", type=Path, help="Find all three game files in this folder")
-    media.add_argument("--dongle", type=Path, help="VPN3 Ver.B dongle image (.ps2 or .bin)")
+    media.add_argument("--dongle", type=Path, help="VPN3 Ver.B dongle image (.ps2 or .bin) or vnight.zip")
     media.add_argument("--disc", type=Path, help="NM00003 arcade CD-ROM (.chd)")
     media.add_argument("--bios", type=Path, help="System 246 BIOS (.8g, .7d, .bin or .rom)")
     parser.add_argument("--profile", type=Path, help="Use this folder for the build and saved data")

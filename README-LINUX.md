@@ -2,13 +2,13 @@
 
 This is the native x86-64 Linux preview for Vampire Night Export. It uses hardware-accelerated OpenGL and the native microVU recompiler for VU1 by default. The settings launcher and pause menu share their controls and settings with the Windows build.
 
-The R3 EGL test build checks whether matching the EGL configuration to the X11 window's visual helps with startup on NVIDIA. It records both visual IDs in `game.log` so they can be compared if startup still fails. Use your existing profile with the new launcher. The first launch rebuilds the native engine from source.
+The engine matches the EGL configuration to the X11 window's visual and records both visual IDs in `game.log` to help diagnose startup problems on NVIDIA. This update also includes the Chapter 2 fix for scene corruption and stalls that could occur in the forest and during the boss fight. Use your existing profile with the new launcher. The first launch rebuilds the native engine from source.
 
 ## Requirements
 
 - An x86-64 Linux PC with AVX2 and an X11 or XWayland desktop. WSL2 with WSLg can also provide the display.
 - Python 3.12 or newer, GCC 13 or newer, CMake, Ninja, Git and the desktop development libraries below. The graphical launcher uses Python Tk. Sound Test uses PulseAudio, PipeWire with `pipewire-pulse`, or ALSA through `aplay`.
-- Your own **VPN3 Export Ver.B dongle image**, the **NM00003 arcade CD-ROM as a CHD v5**, and the matching **System 246 BIOS ROM**. Typical names are `NM00003 VPN3, Ver.B.ps2`, `NM00003 VPN1 CD0 (CD-ROM).chd` and `r27v1602f.8g` or `r27v1602f.7d`. Extract the BIOS ROM first if it is in a ZIP.
+- Your own **VPN3 Export Ver.B dongle**, the **NM00003 arcade CD-ROM as a CHD v5**, and the matching **System 246 BIOS ROM**. The dongle can be `vnight.zip` containing `vpn3verb.ic002` and `vpn3verb_spr.ic002`, or a raw image such as `NM00003 VPN3, Ver.B.ps2`. Typical disc and BIOS filenames are `NM00003 VPN1 CD0 (CD-ROM).chd` and `r27v1602f.8g` or `r27v1602f.7d`. Extract the BIOS ROM first if it is in a ZIP.
 
 On Ubuntu 24.04, install the build dependencies once.
 
@@ -26,7 +26,7 @@ Extract the Linux source package so that the included `upstream/` folder is besi
 ./start-vampire-night-linux --settings
 ```
 
-Select your arcade dump folder. Expand **Show manual file selection** to browse for the dongle, disc and BIOS individually. The setup window tracks progress, shows the destination folder and opens Settings when setup completes.
+Select your arcade dump folder. Setup finds `vnight.zip` automatically and combines the two VPN3 parts during import. Expand **Show manual file selection** to browse for the ZIP or dongle image, disc and BIOS individually. The setup window tracks progress, shows the destination folder and opens Settings when setup completes.
 
 You can also import from the command line.
 
@@ -34,7 +34,7 @@ You can also import from the command line.
 ./start-vampire-night-linux --dump-folder "/path/to/your/arcade-dump" --setup-only
 
 ./start-vampire-night-linux --setup-only \
-  --dongle "/path/to/VPN3.ps2" \
+  --dongle "/path/to/vnight.zip" \
   --disc "/path/to/Vampire Night.chd" \
   --bios "/path/to/r27v1602f.8g"
 ```

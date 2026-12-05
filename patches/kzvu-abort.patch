@@ -1,0 +1,44 @@
+diff --git a/ext/kzvu/include/kzvu.h b/ext/kzvu/include/kzvu.h
+index f346383..745f8ec 100644
+--- a/ext/kzvu/include/kzvu.h
++++ b/ext/kzvu/include/kzvu.h
+@@ -107,6 +107,9 @@ uint32_t kzvuExecute(uint32_t startPcBytes, uint32_t maxCycles);
+ // MSCNT / budget resume: continues a program that stopped because its cycle budget ran out. Returns cycles used
+ // (0 if VU1 is idle).
+ uint32_t kzvuContinue(uint32_t maxCycles);
++
++// Stops the current program and discards its unfinished PATH1 packet.
++void kzvuAbort();
+ // VBS1: a program is running (started and has not reached its E bit, i.e. it ran out of budget).
+ bool kzvuRunning();
+ // VU1 half of VU0's VPU_STAT: 0x100 VBS1 busy, 0x200 VDS1 stopped on D bit, 0x400 VTS1 stopped on T bit,
+diff --git a/ext/kzvu/src/kzvu.cpp b/ext/kzvu/src/kzvu.cpp
+index 78ca03a..0f09652 100644
+--- a/ext/kzvu/src/kzvu.cpp
++++ b/ext/kzvu/src/kzvu.cpp
+@@ -311,7 +311,8 @@ uint32_t kzvuExecute(uint32_t startPcBytes, uint32_t maxCycles)
+ 		if (VU0.VI[REG_VPU_STAT].UL & 0x100)
+ 		{
+ 			Console.Warning("kzvu: force-stopping VU1, it ran for too long");
+-			VU0.VI[REG_VPU_STAT].UL &= ~0x100;
++			// The abandoned program can leave a partial PATH1 packet behind.
++			kzvuAbort();
+ 		}
+ 	}
+ 
+@@ -324,6 +325,15 @@ uint32_t kzvuExecute(uint32_t startPcBytes, uint32_t maxCycles)
+ 	return used;
+ }
+ 
++void kzvuAbort()
++{
++	if (!s_init)
++		return;
++	VU1.xgkickenable = false;
++	kzvu::GifReset();
++	VU0.VI[REG_VPU_STAT].UL &= ~0x100u;
++}
++
+ uint32_t kzvuContinue(uint32_t maxCycles)
+ {
+ 	if (!s_init || !(VU0.VI[REG_VPU_STAT].UL & 0x100))
