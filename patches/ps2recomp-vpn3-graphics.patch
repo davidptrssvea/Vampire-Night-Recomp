@@ -329,3 +329,149 @@ index b080814..38d709f 100644
          }
      }
  }
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -295,26 +295,6 @@
+             g_rpc_clients[clientPtr].sid = rpcId;
+         }
+ 
+-        if (!serverPtr && PS2IopTransport::canBindRpc(runtime, rpcId))
+-        {
+-            // EE-side servers and HLE routes need a descriptor in guest RAM.
+-            // With an emulated IOP, only publish it after the IRX has actually
+-            // registered the SID; cd->server == nullptr is the SDK's retry
+-            // signal while the IOP server thread is still starting.
+-            serverPtr = rpcAllocServerAddr(rdram);
+-            if (serverPtr)
+-            {
+-                t_SifRpcServerData *dummy = reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr));
+-                if (dummy)
+-                {
+-                    std::memset(dummy, 0, sizeof(*dummy));
+-                    dummy->sid = static_cast<int>(rpcId);
+-                }
+-                std::lock_guard<std::mutex> lock(g_rpc_mutex);
+-                g_rpc_servers[rpcId] = {rpcId, serverPtr};
+-            }
+-        }
+-
+         if (serverPtr)
+         {
+             t_SifRpcServerData *sd = reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr));
+@@ -322,16 +302,18 @@
+             client->buf = sd ? sd->buf : 0;
+             client->cbuf = sd ? sd->cbuf : 0;
+         }
+-        else
+-        {
+-            client->server = 0;
+-            client->buf = 0;
+-            client->cbuf = 0;
++        else if (PS2IopTransport::canBindRpc(runtime, rpcId))
++        {
++            // The SDK treats this remote address as a bind acknowledgement.
++            // IOP/HLE routing uses the SID, so no EE descriptor is needed.
++            // The old fixed EE pool can overlap the game's own allocations.
++            constexpr uint32_t remoteServerToken = 0x1FFFFFF0u;
++            client->server = remoteServerToken;
+         }
+ 
+         SifRpcDebugEvent event = makeRpcDebugEvent("BindRpc", ctx, runtime);
+         event.clientPtr = clientPtr;
+-        event.serverPtr = serverPtr;
++        event.serverPtr = client->server;
+         event.sid = rpcId;
+         event.mode = mode;
+         event.result = 0;
+@@ -484,6 +466,7 @@
+         client->hdr.mode = mode;
+ 
+         uint32_t sid = 0u;
++        uint32_t eeServerAddress = 0u;
+         {
+             std::lock_guard<std::mutex> lock(g_rpc_mutex);
+             auto &state = g_rpc_clients[clientPtr];
+@@ -496,14 +479,16 @@
+                 if (serverIt != g_rpc_servers.end() &&
+                     serverIt->second.sd_ptr != 0u)
+                 {
+-                    client->server = serverIt->second.sd_ptr;
++                    eeServerAddress = serverIt->second.sd_ptr;
++                    client->server = eeServerAddress;
+                 }
+             }
+         }
+ 
+         const uint32_t serverPtr = client->server;
+-        auto *server = serverPtr
+-                           ? reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr))
++        // Only a server registered by the EE owns a descriptor in EE RAM.
++        auto *server = eeServerAddress
++                           ? reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, eeServerAddress))
+                            : nullptr;
+         if (server)
+         {
+@@ -532,7 +517,7 @@
+         {
+             ps2x::iop::RpcRequest request{};
+             request.clientAddress = clientPtr;
+-            request.serverAddress = serverPtr;
++            request.serverAddress = eeServerAddress;
+             request.serverFunction = server ? server->func : 0u;
+             request.serverBuffer = server ? server->buf : 0u;
+             request.sid = sid;
+diff --git a/ps2xTest/src/ps2_sif_rpc_tests.cpp b/ps2xTest/src/ps2_sif_rpc_tests.cpp
+--- a/ps2xTest/src/ps2_sif_rpc_tests.cpp
++++ b/ps2xTest/src/ps2_sif_rpc_tests.cpp
+@@ -281,6 +281,50 @@
+                      "client server pointer must stay null until the emulated IRX registers its SID");
+         });
+ 
++        tc.Run("remote RPC leaves the arcade game's heap untouched", [](TestCase &t)
++        {
++            TestEnv env;
++            constexpr uint32_t path = 0x00021000u;
++            constexpr uint32_t client = 0x002178E0u;
++            constexpr uint32_t send = 0x00217940u;
++            constexpr uint32_t oldServerPool = 0x01F10000u;
++            constexpr uint32_t modelHeader = 0x01EED0B3u;
++            const char module[] = "rom0:LIBSD";
++            std::memcpy(env.rdram.data() + path, module, sizeof(module));
++            setRegU32(env.ctx, 4, path);
++            SifLoadModule(env.rdram.data(), &env.ctx, &env.runtime);
++            t.IsTrue(getRegS32(env.ctx, 2) > 0, "test requires an active LIBSD route");
++
++            std::array<uint8_t, 0x80> gameGeometry{};
++            gameGeometry.fill(0x54u);
++            // A word in the mesh at the old pool address looks like server->buf.
++            std::memcpy(gameGeometry.data() + 8u, &modelHeader, sizeof(modelHeader));
++            std::memcpy(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size());
++            setRegU32(env.ctx, 4, client);
++            setRegU32(env.ctx, 5, IOP_SID_LIBSD);
++            setRegU32(env.ctx, 6, 0u);
++            SifBindRpc(env.rdram.data(), &env.ctx, &env.runtime);
++            t.IsTrue(readGuestStruct<SifRpcClientData>(env.rdram.data(), client).server != 0u,
++                     "the SDK must see that the IOP server is bound");
++            t.IsTrue(std::memcmp(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size()) == 0,
++                     "binding must not allocate a descriptor on top of game geometry");
++
++            std::memcpy(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size());
++            std::array<uint8_t, 16> soundCommands{};
++            soundCommands.fill(0x40u);
++            std::memcpy(env.rdram.data() + send, soundCommands.data(), soundCommands.size());
++            setRegU32(env.ctx, 5, 0x282u);
++            setRegU32(env.ctx, 7, send);
++            setRegU32(env.ctx, 8, static_cast<uint32_t>(soundCommands.size()));
++            setRegU32(env.ctx, 29, K_STACK_ADDR);
++            SifCallRpc(env.rdram.data(), &env.ctx, &env.runtime);
++            t.IsTrue(std::memcmp(env.rdram.data() + oldServerPool, gameGeometry.data(), gameGeometry.size()) == 0,
++                     "remote calls must not write EE server metadata");
++            const std::array<uint8_t, 16> intactHeader{};
++            t.IsTrue(std::memcmp(env.rdram.data() + modelHeader, intactHeader.data(), intactHeader.size()) == 0,
++                     "remote calls must not copy audio commands through a word in game geometry");
++        });
++
+         tc.Run("register bind call updates descriptors and payload", [](TestCase &t)
+         {
+             TestEnv env;
