@@ -31,7 +31,9 @@ To update an existing installation, select its folder under **Install location**
 
 ## Why use the recomp?
 
-Setup translates the arcade game's CPU code to native x64 code once and builds the game locally. The dedicated Windows launcher uses a Direct3D 11 renderer and compatible System 246 services. You get a single-game setup, built-in arcade controls and a cabinet launch path without configuring a general-purpose emulator or installing build tools.
+On first setup, the recompiler translates the arcade game's MIPS CPU code into C++ and compiles it locally into a native x86-64 game module. A native C++ runtime loads the module and provides the System 246 services the game expects. The Windows build renders through Direct3D 11. You get a single-game setup, built-in arcade controls and a cabinet launch path without configuring a general-purpose emulator or installing build tools.
+
+**Why GitHub shows mostly Python.** Python handles the installer, settings launcher, and build automation. GitHub's language bar counts source file bytes in the default branch. The game code is generated locally from your dump, and the repository stores changes to the upstream C++ components as patches.
 
 ## Features
 
