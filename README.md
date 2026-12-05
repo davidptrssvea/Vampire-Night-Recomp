@@ -33,6 +33,8 @@ To update an existing installation, select its folder under **Install location**
 
 Windows v0.1.4 gives Direct3D 11 a dedicated presentation surface. It includes the isolated-window fix verified on the RTX 5080 that showed a black window with working audio.
 
+Windows v0.1.5 corrects the position of shot flashes and tracers in 16:9. Use **Controls → Mouse Calibration** in the launcher or pause menu to adjust where Player 1's mouse shots land. Positive offsets move shots right or down. **Reset calibration** restores the default aim.
+
 ## Why use the recomp?
 
 On first setup, the recompiler translates the arcade game's MIPS CPU code into C++ and compiles it locally into a native x86-64 game module. A native C++ runtime loads the module and provides the System 246 services the game expects. The Windows build renders through Direct3D 11. You get a single-game setup, built-in arcade controls and a cabinet launch path without configuring a general-purpose emulator or installing build tools.

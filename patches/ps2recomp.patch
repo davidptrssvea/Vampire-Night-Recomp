@@ -2502,7 +2502,7 @@ new file mode 100644
 index 0000000..5392f83
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vpn3_aim.h
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,145 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -2612,7 +2612,7 @@ index 0000000..5392f83
 +}
 +
 +inline Aim sample_aim(Point logical_mouse, Point framebuffer_per_logical_pixel,
-+                      Viewport view, double reload_inset = 0.01, Point curvature = {}) {
++                      Viewport view, double reload_inset = 0.01, Point curvature = {}, Point shot_offset = {}) {
 +    const Point cursor{logical_mouse.x * framebuffer_per_logical_pixel.x,
 +                       logical_mouse.y * framebuffer_per_logical_pixel.y};
 +    if (view.width <= 0.0 || view.height <= 0.0 ||
@@ -2635,6 +2635,11 @@ index 0000000..5392f83
 +            return {cursor, aim, offscreen_camera, offscreen_camera, false};
 +        }
 +    }
++
++    // Apply the trim only after the pointer has passed the off-screen reload check.
++    // Offsets are measured in pixels at the original 640 x 448 resolution.
++    aim.x = std::clamp(aim.x + shot_offset.x / 640.0, reload_inset, 1.0 - reload_inset);
++    aim.y = std::clamp(aim.y + shot_offset.y / 448.0, reload_inset, 1.0 - reload_inset);
 +
 +    // Match the camera-space convention used by the PCSX2x6 Vampire Night driver.
 +    constexpr double visible_x = 230.0 / 320.0;
@@ -4801,7 +4806,7 @@ index e60e0ba..9dcc55b 100644
  #define ELF_MAGIC 0x464C457F // "\x7FELF" in little endian
  #define ET_EXEC 2            // Executable file
  #define EM_MIPS 8            // MIPS architecture
-@@ -46,6 +82,546 @@ static constexpr int FB_HEIGHT = 512;
+@@ -46,6 +82,550 @@ static constexpr int FB_HEIGHT = 512;
  static constexpr int DEFAULT_DISPLAY_HEIGHT = 448;
  static constexpr uint32_t DEFAULT_FB_SIZE = FB_WIDTH * FB_HEIGHT * 4;
  static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x10000u);
@@ -4894,6 +4899,8 @@ index e60e0ba..9dcc55b 100644
 +                              vpn3::setting("VPN3_P2_SIGHT_SIZE", 100, 50, vpn3::maxSightSize)};
 +        settings.sightThickness = {vpn3::setting("VPN3_SIGHT_THICKNESS", 100, 50, vpn3::maxSightThickness),
 +                                   vpn3::setting("VPN3_P2_SIGHT_THICKNESS", 100, 50, vpn3::maxSightThickness)};
++        settings.mouseAimOffsetX = vpn3::setting("VPN3_MOUSE_AIM_OFFSET_X", 0, -vpn3::maxMouseAimOffset, vpn3::maxMouseAimOffset);
++        settings.mouseAimOffsetY = vpn3::setting("VPN3_MOUSE_AIM_OFFSET_Y", 0, -vpn3::maxMouseAimOffset, vpn3::maxMouseAimOffset);
 +        uint32_t usedButtons = 0;
 +        for (size_t action = 0; action < settings.p2Buttons.size(); ++action)
 +        {
@@ -4970,6 +4977,8 @@ index e60e0ba..9dcc55b 100644
 +            << "p2_sight_size=" << settings.sightSize[1] << '\n'
 +            << "sight_thickness=" << settings.sightThickness[0] << '\n'
 +            << "p2_sight_thickness=" << settings.sightThickness[1] << '\n'
++            << "mouse_aim_offset_x=" << settings.mouseAimOffsetX << '\n'
++            << "mouse_aim_offset_y=" << settings.mouseAimOffsetY << '\n'
 +            << "player_mode=" << settings.playerMode << '\n';
 +        for (size_t action = 0; action < settings.bindings.size(); ++action)
 +            out << vpn3::controlBindings[action].id << '=' << settings.bindings[action] << '\n';
@@ -5348,7 +5357,7 @@ index e60e0ba..9dcc55b 100644
  #if defined(PLATFORM_VITA)
  static constexpr int HOST_WINDOW_WIDTH = 960;
  static constexpr int HOST_WINDOW_HEIGHT = 544;
-@@ -377,7 +953,8 @@ namespace
+@@ -377,7 +957,8 @@ namespace
      }
  }
  
@@ -5358,7 +5367,7 @@ index e60e0ba..9dcc55b 100644
  {
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
      static bool s_hasLatchedInitialFrame = false;
-@@ -387,10 +964,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -387,10 +968,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      static uint32_t s_lastWidth = 0u;
      static uint32_t s_lastHeight = 0u;
      static bool s_hasUploadedFrame = false;
@@ -5376,7 +5385,7 @@ index e60e0ba..9dcc55b 100644
      // PS2X_PERF_LOG=1 prints guest vblanks/s against host frames/s every 5 s, so a
      // scripted run's log shows where the game drops below full speed. The same line counts
      // all-black frames latched for display (a black flash a player reports is one of these)
-@@ -417,6 +1000,25 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -417,6 +1004,25 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                  const uint64_t underruns = spu2AudioUnderruns();
                  const uint64_t audioDrops = spu2AudioLatencyDroppedFrames();
                  const uint64_t pushed = spu2AudioPushedFrames();
@@ -5402,7 +5411,7 @@ index e60e0ba..9dcc55b 100644
                  std::fprintf(stderr,
                               "[perf] vsync=%llu guest_vps=%.1f host_fps=%.1f black_frames=%u last_black(tick=%llu dispfbp=0x%x srcfbp=0x%x) audio_rate=%.0f audio_underruns=+%llu audio_dropped_frames=+%llu\n",
                               static_cast<unsigned long long>(currentTick),
-@@ -439,9 +1041,15 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -439,9 +1045,15 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              }
          }
      }
@@ -5418,7 +5427,7 @@ index e60e0ba..9dcc55b 100644
          rt->gs().latchHostPresentationFrame();
          s_lastPresentationTick = currentTick;
          s_hasLatchedInitialFrame = true;
-@@ -459,13 +1067,22 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -459,13 +1071,22 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -5443,7 +5452,7 @@ index e60e0ba..9dcc55b 100644
          Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
-@@ -529,9 +1146,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -529,9 +1150,9 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      s_lastWidth = width;
      s_lastHeight = height;
  
@@ -5455,7 +5464,7 @@ index e60e0ba..9dcc55b 100644
          const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
          const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
          const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
-@@ -548,18 +1165,47 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -548,18 +1169,47 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              }
              std::memcpy(s_uploadBuffer.data() + dstOffset, s_scratch.data() + srcOffset, copyRowBytes);
          }
@@ -5505,7 +5514,7 @@ index e60e0ba..9dcc55b 100644
  
      m_eeScheduler = std::make_unique<EeScheduler>(*this);
  
-@@ -691,6 +1337,11 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
+@@ -691,6 +1341,11 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
  
  void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
  {
@@ -5517,7 +5526,7 @@ index e60e0ba..9dcc55b 100644
      m_iopSubsystem->runEeCycles(eeCycles);
  }
  
-@@ -759,6 +1410,10 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -759,6 +1414,10 @@ bool PS2Runtime::syncCoreSubsystems()
                                       {
                                           cpuContext = &m_cpuContext;
                                       }
@@ -5528,7 +5537,7 @@ index e60e0ba..9dcc55b 100644
                                       m_vu1.state().dBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
-@@ -777,6 +1432,10 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -777,6 +1436,10 @@ bool PS2Runtime::syncCoreSubsystems()
                                       {
                                           cpuContext = &m_cpuContext;
                                       }
@@ -5539,7 +5548,7 @@ index e60e0ba..9dcc55b 100644
                                       m_vu1.state().dBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
-@@ -799,6 +1458,9 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -799,6 +1462,9 @@ bool PS2Runtime::syncCoreSubsystems()
  
  bool PS2Runtime::initialize(const char *title)
  {
@@ -5549,7 +5558,7 @@ index e60e0ba..9dcc55b 100644
      try
      {
          if (!m_memory.initialize())
-@@ -815,10 +1477,49 @@ bool PS2Runtime::initialize(const char *title)
+@@ -815,10 +1481,49 @@ bool PS2Runtime::initialize(const char *title)
  #if defined(PLATFORM_VITA)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
@@ -5603,7 +5612,7 @@ index e60e0ba..9dcc55b 100644
  #endif
          SetTargetFPS(60);
          if (m_debugUiInitCallback)
-@@ -1441,6 +2142,477 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1441,6 +2146,493 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  {
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
@@ -5667,6 +5676,22 @@ index e60e0ba..9dcc55b 100644
 +        // The shot ray and sight translation are calculated separately from nlPerspective.
 +        if (targetPc == 0x197CB0u || (sourcePc == 0x1B03E4u && targetPc == 0x17B230u))
 +            ctx->f[12] *= wideScale;
++        // bulletConst builds the flash and tracer separately from Ent_ShotRay.
++        // Scale the flash angle and its camera-space translation in bullet().
++        if ((sourcePc == 0x1B0890u && targetPc == 0x193350u) ||
++            (sourcePc == 0x1B0B00u && targetPc == 0x17B230u))
++            ctx->f[12] *= wideScale;
++        if (sourcePc == 0x1B0950u && targetPc == 0x17A640u)
++        {
++            const uint32_t point = getRegU32(ctx, 4) & PS2_RAM_MASK;
++            float x = 0.0f;
++            if (point <= PS2_RAM_SIZE - sizeof(x))
++            {
++                std::memcpy(&x, rdram + point, sizeof(x));
++                x *= wideScale;
++                std::memcpy(rdram + point, &x, sizeof(x));
++            }
++        }
 +        // GameScreenPut and MaskScreen use a flat black model for the film bars and fades.
 +        const bool maskScale = (sourcePc >= 0x1ADDD0u && sourcePc < 0x1AE410u) || sourcePc == 0x1AE470u;
 +        if (targetPc == 0x17B0F4u && maskScale)
@@ -6081,7 +6106,7 @@ index e60e0ba..9dcc55b 100644
  
      // Every inter-function transfer is also a deterministic EE safe point.
      // Backward edges inside generated functions use eeCheckpointDue(), while
-@@ -1461,7 +2633,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1461,7 +2653,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -6094,7 +6119,7 @@ index e60e0ba..9dcc55b 100644
      {
          reportMissingFunction(rdram, ctx, targetPc, sourcePc, kind, debugName);
  
-@@ -1483,15 +2659,24 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1483,15 +2679,24 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -6120,7 +6145,7 @@ index e60e0ba..9dcc55b 100644
      if (ctx->pc == entryPc)
      {
          ctx->pc = fallthroughPc;
-@@ -2317,6 +3502,29 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2317,6 +3522,29 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -6150,7 +6175,7 @@ index e60e0ba..9dcc55b 100644
      return m_eeScheduler->checkpointDue(cycles);
  }
  
-@@ -2445,9 +3653,171 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2445,9 +3673,171 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -6322,7 +6347,7 @@ index e60e0ba..9dcc55b 100644
      ps2_stubs::resetSifState();
      resetIop();
      ps2_stubs::resetAudioStubState();
-@@ -2469,7 +3839,108 @@ void PS2Runtime::run()
+@@ -2469,7 +3859,108 @@ void PS2Runtime::run()
      UnloadImage(blank);
  
      std::atomic<bool> gameThreadFinished{false};
@@ -6432,7 +6457,7 @@ index e60e0ba..9dcc55b 100644
      // Rasterize on a GS thread so the EE keeps running while primitives are drawn; PS2X_GS_ASYNC=0 keeps
      // drawing on the game thread.
      {
-@@ -2505,8 +3976,32 @@ void PS2Runtime::run()
+@@ -2505,8 +3996,32 @@ void PS2Runtime::run()
          gameThreadFinished.store(true, std::memory_order_release); });
  
      uint64_t tick = 0;
@@ -6465,7 +6490,7 @@ index e60e0ba..9dcc55b 100644
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
              if ((tick % 120) == 0)
-@@ -2541,29 +4036,545 @@ void PS2Runtime::run()
+@@ -2541,29 +4056,552 @@ void PS2Runtime::run()
          });
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
@@ -6879,6 +6904,7 @@ index e60e0ba..9dcc55b 100644
 +            std::array<bool, 2> reload{bindingPressed(reloadBinding), false};
 +            std::array<bool, 2> start{bindingPressed(startBinding), false};
 +            uint32_t coins = focused && !freePlay && bindingPressed(coinBinding) ? 1u : 0u;
++            vpn3::Point mouseAimOffset{};
 +#ifdef PS2X_HAVE_KZGS
 +            std::array<bool, 2> drawSight{};
 +            const auto now = std::chrono::steady_clock::now();
@@ -6943,8 +6969,12 @@ index e60e0ba..9dcc55b 100644
 +            }
 +            const bool scaledMouseSight = pauseSettings.sight >= vpn3::HighContrastSight ||
 +                pauseSettings.sightSize[0] != 100 || pauseSettings.sightThickness[0] != 100;
-+            const bool mouseOverlay = gpuPresentation && scaledMouseSight && focused && !padOwnsPlayerOne &&
-+                !twoLightGuns && pointer.x >= viewport.x && pointer.y >= viewport.y &&
++            const bool mouseAims = !padOwnsPlayerOne && !twoLightGuns;
++            if (mouseAims)
++                mouseAimOffset = {static_cast<double>(pauseSettings.mouseAimOffsetX),
++                                  static_cast<double>(pauseSettings.mouseAimOffsetY)};
++            const bool mouseOverlay = gpuPresentation && scaledMouseSight && focused && mouseAims &&
++                pointer.x >= viewport.x && pointer.y >= viewport.y &&
 +                pointer.x < viewport.x + viewport.width && pointer.y < viewport.y + viewport.height;
 +            drawSight[0] |= mouseOverlay;
 +            const bool hideCursor = padOwnsPlayerOne || twoLightGuns || mouseOverlay;
@@ -6982,7 +7012,9 @@ index e60e0ba..9dcc55b 100644
 +                    continue;
 +                }
 +                auto &aim = aims[seat];
-+                aim = applyVpn3Calibration(vpn3::sample_aim(pointers[seat], {1.0, 1.0}, viewport, 0.01, curvature), seat);
++                const vpn3::Point shotOffset = seat == 0 ? mouseAimOffset : vpn3::Point{};
++                aim = applyVpn3Calibration(
++                    vpn3::sample_aim(pointers[seat], {1.0, 1.0}, viewport, 0.01, curvature, shotOffset), seat);
 +                trigger.update(frame, aim, shoot[seat], reload[seat], true);
 +                if (start[seat])
 +                    startUntil[seat] = frame + 16u;
@@ -7020,7 +7052,7 @@ index e60e0ba..9dcc55b 100644
  
          if (WindowShouldClose())
          {
-@@ -2574,10 +4585,19 @@ void PS2Runtime::run()
+@@ -2574,10 +4612,19 @@ void PS2Runtime::run()
      }
  
      requestStop();
@@ -7040,7 +7072,7 @@ index e60e0ba..9dcc55b 100644
  
      if (m_debugUiInitialized && m_debugUiShutdownCallback)
      {
-@@ -2585,7 +4605,18 @@ void PS2Runtime::run()
+@@ -2585,7 +4632,18 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);

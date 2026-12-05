@@ -42,6 +42,8 @@ SIGHTS = (("standard", "Standard"), ("blue-circle", "Blue Circle"), ("red-square
           ("high-contrast", "High Contrast"), ("custom", "Custom PNG"))
 SIGHT_LIMITS = {"sight_size": 250, "p2_sight_size": 250,
                 "sight_thickness": 300, "p2_sight_thickness": 300}
+MOUSE_OFFSETS = (("mouse_aim_offset_x", "Horizontal offset"), ("mouse_aim_offset_y", "Vertical offset"))
+MOUSE_OFFSET_LIMIT = 64
 CUSTOM_SIGHTS = ("custom_crosshair", "p2_custom_crosshair")
 BORDERS = ((0, "Off"), (100, "Normal"), (150, "Thick"))
 CRT_MODES = (("off", "Off"), ("arcade", "Arcade CRT"), ("soft", "Soft CRT"), ("sharp", "Sharp CRT"))
@@ -191,6 +193,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
     settings.update({key: 0 for key, _, _ in P2_BINDINGS})
     settings.update({key: default for key, _, default, _ in VOLUMES})
     settings.update(dict.fromkeys(SIGHT_LIMITS, 100))
+    settings.update({key: 0 for key, _ in MOUSE_OFFSETS})
     settings.update(dict.fromkeys(CUSTOM_SIGHTS, ""))
     saved = read_settings_file(path)
     if baseline is not None:
@@ -200,7 +203,8 @@ def load_settings(path, pause_path=None, *, baseline=None):
         new_bindings = {}
         text_options = {"resolution": dict(RESOLUTIONS), "sight": dict(SIGHTS), "p2_sight": dict(SIGHTS)}
         number_options = {"master", "music", "voice", "effects", "crt", "aa", "af", "border", "show_fps", "vsync",
-                          "player_mode", *SIGHT_LIMITS, *(key for key, _, _ in P2_BINDINGS)}
+                          "player_mode", *SIGHT_LIMITS, *(key for key, _ in MOUSE_OFFSETS),
+                          *(key for key, _, _ in P2_BINDINGS)}
         try:
             for line in pause_path.read_text(encoding="utf-8").splitlines():
                 key, _, raw = line.partition("=")
@@ -261,6 +265,10 @@ def load_settings(path, pause_path=None, *, baseline=None):
     for key, maximum in SIGHT_LIMITS.items():
         value = saved.get(key)
         if type(value) is int and 50 <= value <= maximum:
+            settings[key] = value
+    for key, _ in MOUSE_OFFSETS:
+        value = saved.get(key)
+        if type(value) is int and -MOUSE_OFFSET_LIMIT <= value <= MOUSE_OFFSET_LIMIT:
             settings[key] = value
     for key in CUSTOM_SIGHTS:
         value = saved.get(key)
@@ -583,6 +591,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     binding_text = {key: tk.StringVar(value=KEY_NAMES[code]) for key, code in bindings.items()}
     levels = {key: tk.IntVar(value=settings[key]) for key, _, _, _ in VOLUMES}
     sight_sizes = {key: tk.StringVar(value=str(settings[key])) for key in SIGHT_LIMITS}
+    mouse_offsets = {key: tk.StringVar(value=str(settings[key])) for key, _ in MOUSE_OFFSETS}
     custom_sights = {key: tk.StringVar(value=settings[key]) for key in CUSTOM_SIGHTS}
     choice = None
 
@@ -616,6 +625,12 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         for key, variable in sight_sizes.items():
             raw = variable.get()
             choice[key] = min(SIGHT_LIMITS[key], max(50, int(raw))) if raw.isdecimal() and len(raw) <= 4 else settings[key]
+        for key, variable in mouse_offsets.items():
+            try:
+                value = int(variable.get())
+            except ValueError:
+                value = settings[key]
+            choice[key] = min(MOUSE_OFFSET_LIMIT, max(-MOUSE_OFFSET_LIMIT, value))
         choice.update({key: value.get() for key, value in custom_sights.items()})
         window.destroy()
 
@@ -735,12 +750,33 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     players.grid(row=1, column=0, columnspan=2, sticky="ew")
     player_one = ttk.Frame(players, padding=("10p", "8p"))
     player_two = ttk.Frame(players, padding=("10p", "8p"))
+    mouse_calibration = ttk.Frame(players, padding=("10p", "8p"))
     players.add(player_one, text="Player 1")
     players.add(player_two, text="Player 2")
+    players.add(mouse_calibration, text="Mouse Calibration")
     player_one.columnconfigure(1, weight=1)
     player_two.columnconfigure(1, weight=1)
     control_label_gap = (0, "14p")
     crosshair_gap = (0, "8p")
+
+    ttk.Label(mouse_calibration,
+              text="Adjust where Player 1’s mouse shots land relative to the crosshair. "
+                   "Positive values move shots right or down. Offsets scale with the game image.",
+              style="Muted.TLabel", wraplength="270p", justify="left").grid(
+                  row=0, columnspan=2, sticky="w", pady=(0, "12p"))
+    for row, (key, label) in enumerate(MOUSE_OFFSETS, start=1):
+        ttk.Label(mouse_calibration, text=f"{label} (px)").grid(
+            row=row, column=0, sticky="w", padx=control_label_gap, pady=(0, "8p"))
+        ttk.Spinbox(mouse_calibration, from_=-MOUSE_OFFSET_LIMIT, to=MOUSE_OFFSET_LIMIT, increment=1,
+                    textvariable=mouse_offsets[key], width=6, font=body_font).grid(
+                        row=row, column=1, sticky="w", pady=(0, "8p"))
+
+    def reset_mouse_calibration():
+        for value in mouse_offsets.values():
+            value.set("0")
+
+    ttk.Button(mouse_calibration, text="Reset calibration", command=reset_mouse_calibration).grid(
+        row=len(MOUSE_OFFSETS) + 1, columnspan=2, sticky="w", pady=("5p", 0))
 
     def crosshair_controls(parent, prefix):
         from tkinter import filedialog
@@ -891,6 +927,7 @@ def game_settings_environment(settings, launch_practice):
     env.update({f"VPN3_{key.upper()}": str(settings[key]) for key, _, _ in P2_BINDINGS})
     env.update({f"VPN3_VOLUME_{key.upper()}": str(settings[key]) for key, _, _, _ in VOLUMES})
     env.update({f"VPN3_{key.upper()}": str(settings[key]) for key in SIGHT_LIMITS})
+    env.update({f"VPN3_{key.upper()}": str(settings[key]) for key, _ in MOUSE_OFFSETS})
     env.update({f"VPN3_{key.upper()}": settings[key] for key in CUSTOM_SIGHTS})
     if settings["raw_mouse"]:
         env["VPN3_RAW_MOUSE"] = "1"
