@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 import struct
 
-from prepare_vpn3 import CARD_IMAGE_SIZE, EXPORT_ELF_SHA256, read_card
+from prepare_vpn3 import CARD_IMAGE_SIZE, EXPORT_ELF_SHA256, ZIP_MAGIC, read_dongle
 from stage_vpn3_cd import CHD_MAGIC, REQUIRED_GAME_FILES, ChdTrack, Iso9660
 from stage_vpn3_iop import bios_modules
 
@@ -25,9 +25,9 @@ def identify(path, chd_dll, found):
                          if not directory and size > 0}
                 if files.issuperset(REQUIRED_GAME_FILES):
                     return "disc"
-    elif magic == b"Sony PS2" and info.st_size == CARD_IMAGE_SIZE:
+    elif magic.startswith(ZIP_MAGIC) or (magic == b"Sony PS2" and info.st_size == CARD_IMAGE_SIZE):
         if "dongle" not in found:
-            files = read_card(path.read_bytes(), include_sidecars=True)
+            files = read_dongle(path, include_sidecars=True)
             if hashlib.sha256(files["VPNGAME"]).hexdigest() == EXPORT_ELF_SHA256 and {"IOPRP", "EVTBL"} <= files.keys():
                 return "dongle"
     elif "bios" not in found and info.st_size in (2 * 1024**2, 4 * 1024**2):
