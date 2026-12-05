@@ -1,0 +1,112 @@
+diff --git a/pcsx2/x86/microVU_Branch.inl b/pcsx2/x86/microVU_Branch.inl
+index 71e3206..fd6a0aa 100644
+--- a/pcsx2/x86/microVU_Branch.inl
++++ b/pcsx2/x86/microVU_Branch.inl
+@@ -291,10 +291,8 @@ void normJumpCompile(mV, microFlagCycles& mFC, bool isEvilJump)
+ 	mVUsetupBranch(mVU, mFC);
+ 	mVUbackupRegs(mVU);
+ 
+-	if (!mVUpBlock->jumpCache) // Create the jump cache for this block
+-	{
+-		mVUpBlock->jumpCache = new microJumpCache[mProgSize / 2];
+-	}
++	if (doJumpCaching && !mVUpBlock->jumpCache)
++		mVUpBlock->jumpCache = new microJumpCache[microJumpCache::SLOT_COUNT];
+ 
+ 	if (isEvilJump)
+ 	{
+diff --git a/pcsx2/x86/microVU_Compile.inl b/pcsx2/x86/microVU_Compile.inl
+index 030fdc1..29dabd4 100644
+--- a/pcsx2/x86/microVU_Compile.inl
++++ b/pcsx2/x86/microVU_Compile.inl
+@@ -1038,37 +1038,30 @@ __fi void* mVUblockFetch(microVU& mVU, u32 startPC, uptr pState)
+ // mVUcompileJIT() - Called By JR/JALR during execution
+ _mVUt void* mVUcompileJIT(u32 startPC, uptr ptr)
+ {
+-	if (doJumpAsSameProgram) // Treat jump as part of same microProgram
+-	{
+-		if (doJumpCaching) // When doJumpCaching, ptr is a microBlock pointer
+-		{
+-			microVU& mVU = mVUx;
+-			microBlock* pBlock = (microBlock*)ptr;
+-			microJumpCache& jc = pBlock->jumpCache[startPC / 8];
+-			if (jc.prog && jc.prog == mVU.prog.quick[startPC / 8].prog)
+-				return jc.x86ptrStart;
+-			void* v = mVUblockFetch(mVUx, startPC, (uptr)&pBlock->pStateEnd);
+-			jc.prog = mVU.prog.quick[startPC / 8].prog;
+-			jc.x86ptrStart = v;
+-			return v;
+-		}
+-		return mVUblockFetch(mVUx, startPC, ptr);
+-	}
+-	mVUx.regs().start_pc = startPC;
+-	if (doJumpCaching) // When doJumpCaching, ptr is a microBlock pointer
+-	{
+-		microVU& mVU = mVUx;
+-		microBlock* pBlock = (microBlock*)ptr;
+-		microJumpCache& jc = pBlock->jumpCache[startPC / 8];
+-		if (jc.prog && jc.prog == mVU.prog.quick[startPC / 8].prog)
+-			return jc.x86ptrStart;
+-		void* v = mVUsearchProg<vuIndex>(startPC, (uptr)&pBlock->pStateEnd);
+-		jc.prog = mVU.prog.quick[startPC / 8].prog;
+-		jc.x86ptrStart = v;
+-		return v;
+-	}
+-	else // When !doJumpCaching, pBlock param is really a microRegInfo pointer
+-	{
+-		return mVUsearchProg<vuIndex>(startPC, ptr); // Find and set correct program
+-	}
++	microVU& mVU = mVUx;
++	startPC &= mVU.microMemSize - 8;
++	if (!doJumpAsSameProgram)
++		mVU.regs().start_pc = startPC;
++
++	const auto fetch = [&](uptr state) {
++		if (doJumpAsSameProgram)
++			return mVUblockFetch(mVU, startPC, state);
++		return mVUsearchProg<vuIndex>(startPC, state);
++	};
++
++	if (!doJumpCaching)
++		return fetch(ptr);
++
++	microBlock* const block = reinterpret_cast<microBlock*>(ptr);
++	const u32 address = startPC / 8;
++	// Most indirect jumps use a handful of addresses. Tags keep collisions
++	// from selecting code compiled for another address or uploaded program.
++	const u32 slot = (address ^ (address >> 6)) & (microJumpCache::SLOT_COUNT - 1);
++	microJumpCache& entry = block->jumpCache[slot];
++	if (entry.pc == startPC && entry.prog && entry.prog == mVU.prog.quick[address].prog)
++		return entry.x86ptrStart;
++
++	void* const code = fetch(reinterpret_cast<uptr>(&block->pStateEnd));
++	entry = {mVU.prog.quick[address].prog, code, startPC};
++	return code;
+ }
+diff --git a/pcsx2/x86/microVU_IR.h b/pcsx2/x86/microVU_IR.h
+index dbbfb11..8fa594c 100644
+--- a/pcsx2/x86/microVU_IR.h
++++ b/pcsx2/x86/microVU_IR.h
+@@ -63,9 +63,10 @@ static_assert(sizeof(microRegInfo) == 96, "microRegInfo was not 96 bytes");
+ struct microProgram;
+ struct microJumpCache
+ {
+-	microJumpCache() : prog(NULL), x86ptrStart(NULL) {}
+-	microProgram* prog; // Program to which the entry point below is part of
+-	void* x86ptrStart;  // Start of code (Entry point for block)
++	static constexpr u32 SLOT_COUNT = 64;
++	microProgram* prog = nullptr; // Program to which the entry point below belongs
++	void* x86ptrStart = nullptr;
++	u32 pc = 0;
+ };
+ 
+ struct alignas(16) microBlock
+@@ -73,7 +74,7 @@ struct alignas(16) microBlock
+ 	microRegInfo    pState;      // Detailed State of Pipeline
+ 	microRegInfo    pStateEnd;   // Detailed State of Pipeline at End of Block (needed by JR/JALR opcodes)
+ 	u8*             x86ptrStart; // Start of code (Entry point for block)
+-	microJumpCache* jumpCache;   // Will point to an array of entry points of size [16k/8] if block ends in JR/JALR
++	microJumpCache* jumpCache;   // Small direct-mapped cache for the targets of JR/JALR
+ };
+ 
+ struct microTempRegInfo

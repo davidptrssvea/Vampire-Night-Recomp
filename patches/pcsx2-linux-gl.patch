@@ -1,0 +1,92 @@
+diff --git a/bin/resources/shaders/opengl/convert.glsl b/bin/resources/shaders/opengl/convert.glsl
+index 8fbc8a4..4d2e5f8 100644
+--- a/bin/resources/shaders/opengl/convert.glsl
++++ b/bin/resources/shaders/opengl/convert.glsl
+@@ -35,7 +35,6 @@ layout(binding = 0) uniform sampler2D TextureSampler;
+ 	layout(location = 0) out uint o_col0;
+ 	#define OUTPUT o_col0
+ #elif HAS_DEPTH_OUTPUT
+-	out float gl_FragDepth;
+ 	#define OUTPUT gl_FragDepth
+ #elif HAS_FLOAT32_OUTPUT
+ 	layout(location = 0) out float o_col0;
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+index 38006e0..b6f36a7 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+@@ -707,7 +707,7 @@ bool GSDeviceOGL::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
+ 	// This extension allow FS depth to range from -1 to 1. So
+ 	// gl_position.z could range from [0, 1]
+ 	// Change depth convention
+-	if (GLAD_GL_VERSION_4_5 || GLAD_GL_ARB_clip_control)
++	if (m_use_clip_control)
+ 		glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+ 
+ 	// ****************************************************************
+@@ -837,7 +837,10 @@ bool GSDeviceOGL::CheckFeatures()
+ 	// Log extension string for debugging purposes.
+ 	Console.WriteLn(fmt::format("GL_VENDOR: {}", reinterpret_cast<const char*>(glGetString(GL_VENDOR))));
+ 	Console.WriteLn(fmt::format("GL_VERSION: {}", reinterpret_cast<const char*>(glGetString(GL_VERSION))));
+-	Console.WriteLn(fmt::format("GL_RENDERER: {}", reinterpret_cast<const char*>(glGetString(GL_RENDERER))));
++	const std::string_view renderer(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
++	Console.WriteLn(fmt::format("GL_RENDERER: {}", renderer));
++	// Mesa's D3D12 driver produces incorrect depth in this path. Use the existing GLSL transform.
++	m_use_clip_control = (GLAD_GL_VERSION_4_5 || GLAD_GL_ARB_clip_control) && !renderer.starts_with("D3D12 (");
+ 	Console.WriteLn(fmt::format(
+ 		"GL_SHADING_LANGUAGE_VERSION: {}", reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION))));
+ 	std::string extensions = "GL_EXTENSIONS:";
+@@ -1007,10 +1010,8 @@ bool GSDeviceOGL::CheckFeatures()
+ 	Console.WriteLnFmt(
+ 		"GL: {1:<{0}} {3:<{2}} => Using: {4}",
+ 		LABEL_WIDTH, "Clip Control:",
+-		STATUS_WIDTH, GLAD_GL_VERSION_4_5 || GLAD_GL_ARB_clip_control ? "Supported" : "Fallback",
+-		GLAD_GL_VERSION_4_5      ? "OpenGL 4.5 Core" :
+-		GLAD_GL_ARB_clip_control ? "GL_ARB_clip_control" :
+-								   "Shader Fallback");
++		STATUS_WIDTH, m_use_clip_control ? "Supported" : "Fallback",
++		!m_use_clip_control ? "Shader Fallback" : GLAD_GL_VERSION_4_5 ? "OpenGL 4.5 Core" : "GL_ARB_clip_control");
+ 	Console.WriteLnFmt(
+ 		"GL: {1:<{0}} {3:<{2}} => Using: {4}",
+ 		LABEL_WIDTH, "Conservative Depth:",
+@@ -1730,15 +1731,15 @@ std::string GSDeviceOGL::GenGlslHeader(const std::string_view entry, GLenum type
+ {
+ 	std::string header;
+ 
+-	if (m_features.vs_expand && GLAD_GL_VERSION_4_3)
++	// The feature tests below assume the matching GLSL core versions.
++	if (GLAD_GL_VERSION_4_3)
+ 	{
+-		// Intel's GL driver doesn't like the readonly qualifier with 3.3 GLSL.
+ 		header = "#version 430 core\n";
+ 	}
+ 	else
+ 	{
+-		header = "#version 330 core\n";
+-		header += "#extension GL_ARB_shading_language_420pack : require\n";
++		header = GLAD_GL_VERSION_4_2 ? "#version 420 core\n" :
++			"#version 330 core\n#extension GL_ARB_shading_language_420pack : require\n";
+ 		if (m_features.vs_expand)
+ 			header += "#extension GL_ARB_shader_storage_buffer_object: require\n";
+ 	}
+@@ -1782,7 +1783,7 @@ std::string GSDeviceOGL::GenGlslHeader(const std::string_view entry, GLenum type
+ 		header += "#define DEPTH_FEEDBACK_SUPPORT 2\n"; // Depth as RT
+ 	}
+ 
+-	if (GLAD_GL_VERSION_4_5 || GLAD_GL_ARB_clip_control)
++	if (m_use_clip_control)
+ 		header += "#define HAS_CLIP_CONTROL 1\n";
+ 	else
+ 		header += "#define HAS_CLIP_CONTROL 0\n";
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+index 562b136..3429432 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+@@ -272,6 +272,8 @@ private:
+ 	std::string m_shader_tfx_vgs;
+ 	std::string m_shader_tfx_fs;
+ 
++	bool m_use_clip_control = false;
++
+ 	bool CheckFeatures();
+ 
+ 	void SetSwapInterval();

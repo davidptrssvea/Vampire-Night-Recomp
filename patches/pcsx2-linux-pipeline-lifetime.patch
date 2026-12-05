@@ -1,0 +1,129 @@
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+index b3a33a4..e917293 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+@@ -1312,6 +1312,7 @@ GSDevice::PresentResult GSDeviceOGL::BeginPresent(bool frame_skip)
+ void GSDeviceOGL::EndPresent()
+ {
+ 	RenderImGui();
++	TrimUnusedPipelines();
+ 
+ 	if (m_gpu_timing_enabled)
+ 		PopTimestampQuery();
+@@ -3035,11 +3036,18 @@ void GSDeviceOGL::SetScissor(const GSVector4i& scissor)
+ 	}
+ }
+ 
+-GLProgram& GSDeviceOGL::GetOrCreatePipeline(const ProgramSelector& psel)
++GLProgram& GSDeviceOGL::GetOrCreatePipeline(const ProgramSelector& psel, bool warmup)
+ {
+ 	const auto found = m_programs.find(psel);
+ 	if (found != m_programs.end())
+-		return found->second;
++	{
++		if (!warmup)
++		{
++			found->second.last_used = m_pipeline_frame;
++			found->second.was_used = true;
++		}
++		return found->second.program;
++	}
+ 
+ 	static const bool trace = std::getenv("VPN3_GL_PIPELINE_TRACE") != nullptr;
+ 	const auto start = trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+@@ -3055,13 +3063,51 @@ GLProgram& GSDeviceOGL::GetOrCreatePipeline(const ProgramSelector& psel)
+ 			static_cast<unsigned long long>(psel.ps.key_lo), static_cast<unsigned long long>(psel.ps.key_hi),
+ 			static_cast<long long>(elapsed));
+ 	}
+-	return m_programs.emplace(psel, std::move(prog)).first->second;
++	return m_programs.try_emplace(psel, CachedPipeline{std::move(prog), m_pipeline_frame, !warmup}).first->second.program;
++}
++
++void GSDeviceOGL::TrimUnusedPipelines()
++{
++	++m_pipeline_frame;
++	// Mesa D3D12 retains native pipeline states for the lifetime of a GL
++	// program. Release the previous scene's states in small batches.
++	if (m_pipeline_frame % 8 != 0 || !m_name.starts_with("D3D12 (") ||
++		(m_programs.size() < 128 && !m_pipelines_released))
++		return;
++
++	constexpr u32 max_releases = 4;
++	u32 removed = 0;
++	for (auto entry = m_programs.begin(); entry != m_programs.end() && removed < max_releases;)
++	{
++		// A warmed shader can be needed much later in the campaign.
++		if (entry->second.was_used && m_pipeline_frame - entry->second.last_used > 1800)
++		{
++			entry = m_programs.erase(entry);
++			++removed;
++		}
++		else
++			++entry;
++	}
++	if (removed > 0)
++	{
++		GLProgram::ResetLastProgram();
++		m_pipelines_released += removed;
++	}
++	if (removed < max_releases && m_pipelines_released)
++	{
++		static const bool trace = std::getenv("VPN3_GL_PIPELINE_TRACE") != nullptr;
++		if (trace)
++			Console.WriteLnFmt("Released {} inactive OpenGL pipelines ({} resident).",
++				m_pipelines_released, m_programs.size());
++		m_pipelines_released = 0;
++	}
+ }
+ 
+ void GSDeviceOGL::PrewarmPipelines()
+ {
+-	const char* path = std::getenv("VPN3_GL_PIPELINE_LIST");
+-	if (!path || !m_name.starts_with("D3D12 (") || GSConfig.UpscaleMultiplier != 1.0f)
++	const bool native = GSConfig.UpscaleMultiplier == 1.0f;
++	const char* path = std::getenv(native ? "VPN3_GL_PIPELINE_LIST" : "VPN3_GL_HIRES_PIPELINE_LIST");
++	if (!path || !m_name.starts_with("D3D12 ("))
+ 		return;
+ 	std::ifstream input(path);
+ 	std::string version;
+@@ -3077,7 +3123,7 @@ void GSDeviceOGL::PrewarmPipelines()
+ 		if (vs > 0x7f)
+ 			break;
+ 		psel.vs.key = static_cast<u8>(vs);
+-		GetOrCreatePipeline(psel);
++		GetOrCreatePipeline(psel, true);
+ 		++count;
+ 	}
+ 	Console.WriteLnFmt("Prewarmed {} Vampire Night OpenGL pipelines.", count);
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+index 9e1f8af..136cc20 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+@@ -244,7 +244,15 @@ private:
+ 
+ 	GLuint m_ps_ss[1 << 8];
+ 	GSDepthStencilOGL* m_om_dss[1 << 5] = {};
+-	std::unordered_map<ProgramSelector, GLProgram, ProgramSelectorHash> m_programs;
++	struct CachedPipeline
++	{
++		GLProgram program;
++		u32 last_used;
++		bool was_used;
++	};
++	std::unordered_map<ProgramSelector, CachedPipeline, ProgramSelectorHash> m_programs;
++	u32 m_pipeline_frame = 0;
++	u32 m_pipelines_released = 0;
+ 	GLShaderCache m_shader_cache;
+ 
+ 	GLuint m_palette_ss = 0;
+@@ -437,8 +445,9 @@ public:
+ 	GLuint CreateSampler(PSSamplerSelector sel);
+ 	GSDepthStencilOGL* CreateDepthStencil(OMDepthStencilSelector dssel);
+ 
+-	GLProgram& GetOrCreatePipeline(const ProgramSelector& psel);
++	GLProgram& GetOrCreatePipeline(const ProgramSelector& psel, bool warmup = false);
+ 	void PrewarmPipelines();
++	void TrimUnusedPipelines();
+ 	void SetupPipeline(const ProgramSelector& psel);
+ 	void SetupSampler(PSSamplerSelector ssel);
+ 	void SetupOM(OMDepthStencilSelector dssel);

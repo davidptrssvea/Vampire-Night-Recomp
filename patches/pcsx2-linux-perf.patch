@@ -1,0 +1,168 @@
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+index b6f36a7..a0a2eff 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+@@ -21,6 +21,8 @@
+ #include <cinttypes>
+ #include <fstream>
+ #include <sstream>
++#include <chrono>
++#include <cstdlib>
+ 
+ static constexpr u32 g_vs_pc_index        = 4;
+ static constexpr u32 g_vs_ib_index        = 3;
+@@ -778,6 +780,7 @@ bool GSDeviceOGL::CreateTextureFX()
+ 
+ 	m_shader_tfx_vgs = std::move(*vertex_shader);
+ 	m_shader_tfx_fs = std::move(*fragment_shader);
++	PrewarmPipelines();
+ 
+ 	// warning 1 sampler by image unit. So you cannot reuse m_ps_ss...
+ 	m_palette_ss = CreateSampler(PSSamplerSelector(0));
+@@ -2985,22 +2988,57 @@ void GSDeviceOGL::SetScissor(const GSVector4i& scissor)
+ 	}
+ }
+ 
+-void GSDeviceOGL::SetupPipeline(const ProgramSelector& psel)
++GLProgram& GSDeviceOGL::GetOrCreatePipeline(const ProgramSelector& psel)
+ {
+-	auto it = m_programs.find(psel);
+-	if (it != m_programs.end())
+-	{
+-		it->second.Bind();
+-		return;
+-	}
++	const auto found = m_programs.find(psel);
++	if (found != m_programs.end())
++		return found->second;
+ 
++	static const bool trace = std::getenv("VPN3_GL_PIPELINE_TRACE") != nullptr;
++	const auto start = trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+ 	const std::string vs(GetVSSource(psel.vs));
+ 	const std::string ps(GetPSSource(psel.ps));
+-
+ 	GLProgram prog;
+-	m_shader_cache.GetProgram(&prog, vs, ps);
+-	it = m_programs.emplace(psel, std::move(prog)).first;
+-	it->second.Bind();
++	const bool compiled = m_shader_cache.GetProgram(&prog, vs, ps);
++	if (trace && compiled)
++	{
++		const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
++			std::chrono::steady_clock::now() - start).count();
++		std::fprintf(stderr, "[VPN3 GL pipeline] %02x %016llx %016llx %lldus\n", psel.vs.key,
++			static_cast<unsigned long long>(psel.ps.key_lo), static_cast<unsigned long long>(psel.ps.key_hi),
++			static_cast<long long>(elapsed));
++	}
++	return m_programs.emplace(psel, std::move(prog)).first->second;
++}
++
++void GSDeviceOGL::PrewarmPipelines()
++{
++	const char* path = std::getenv("VPN3_GL_PIPELINE_LIST");
++	if (!path || !m_name.starts_with("D3D12 (") || GSConfig.UpscaleMultiplier != 1.0f)
++		return;
++	std::ifstream input(path);
++	std::string version;
++	if (!(input >> version) || version != "vpn3-ogl-pipelines-v1")
++		return;
++
++	unsigned vs;
++	ProgramSelector psel{};
++	unsigned count = 0;
++	input >> std::hex;
++	while (count < 2048 && input >> vs >> psel.ps.key_lo >> psel.ps.key_hi)
++	{
++		if (vs > 0x7f)
++			break;
++		psel.vs.key = static_cast<u8>(vs);
++		GetOrCreatePipeline(psel);
++		++count;
++	}
++	Console.WriteLnFmt("Prewarmed {} Vampire Night OpenGL pipelines.", count);
++}
++
++void GSDeviceOGL::SetupPipeline(const ProgramSelector& psel)
++{
++	GetOrCreatePipeline(psel).Bind();
+ }
+ 
+ void GSDeviceOGL::SetupSampler(PSSamplerSelector ssel)
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+index 3429432..d42d3d2 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+@@ -436,6 +436,8 @@ public:
+ 	GLuint CreateSampler(PSSamplerSelector sel);
+ 	GSDepthStencilOGL* CreateDepthStencil(OMDepthStencilSelector dssel);
+ 
++	GLProgram& GetOrCreatePipeline(const ProgramSelector& psel);
++	void PrewarmPipelines();
+ 	void SetupPipeline(const ProgramSelector& psel);
+ 	void SetupSampler(PSSamplerSelector ssel);
+ 	void SetupOM(OMDepthStencilSelector dssel);
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+--- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -4751,12 +4751,16 @@
+ 
+ 	if (!target)
+ 	{
+-		const int pages = (end_bp + ((1<<5)-1) - start_bp) >> 5;
++		// Swizzled endpoints can produce a reversed range. Limit the rounded
++		// span to one pass over the source map: revisiting a bucket cannot
++		// invalidate anything that the first visit did not remove.
++		const u32 rounded_span = end_bp + (GS_BLOCKS_PER_PAGE - 1) - start_bp;
++		const u32 pages = std::min(rounded_span / GS_BLOCKS_PER_PAGE, static_cast<u32>(GS_MAX_PAGES));
+ 		// Remove Source that have same BP as the render target (color&dss)
+ 		/// rendering will dirty the copy
+-		for (int pgs = 0; pgs < pages; pgs++)
+-		{
+-			auto& list = m_src.m_map[((bp >> 5) + pgs) & 0x1ff];
++		for (u32 pgs = 0; pgs < pages; pgs++)
++		{
++			auto& list = m_src.m_map[(bp / GS_BLOCKS_PER_PAGE + pgs) % GS_MAX_PAGES];
+ 			for (auto i = list.begin(); i != list.end();)
+ 			{
+ 				Source* s = *i;
+@@ -4768,23 +4772,23 @@
+ 					m_src.RemoveAt(s);
+ 				}
+ 			}
+-
+-			const u32 bbp = bp + bw * 0x10;
+-			if (bw >= 16 && bbp < 16384)
+-			{
+-				// Detect half of the render target (fix snow engine game)
+-				// Target Page (8KB) have always a width of 64 pixels
+-				// Half of the Target is TBW/2 pages * 8KB / (1 block * 256B) = 0x10
+-				auto& list = m_src.m_map[bbp >> 5];
+-				for (auto i = list.begin(); i != list.end();)
+-				{
+-					Source* s = *i;
+-					++i;
+-
+-					if (GSUtil::HasSharedBits(bbp, psm, s->m_TEX0.TBP0, s->m_TEX0.PSM))
+-					{
+-						m_src.RemoveAt(s);
+-					}
++		}
++
++		const u32 bbp = bp + bw * 0x10;
++		if (pages != 0 && bw >= 16 && bbp < GS_MAX_BLOCKS)
++		{
++			// Detect half of the render target (fix snow engine game)
++			// Target Page (8KB) have always a width of 64 pixels
++			// Half of the Target is TBW/2 pages * 8KB / (1 block * 256B) = 0x10
++			auto& list = m_src.m_map[bbp / GS_BLOCKS_PER_PAGE];
++			for (auto i = list.begin(); i != list.end();)
++			{
++				Source* s = *i;
++				++i;
++
++				if (GSUtil::HasSharedBits(bbp, psm, s->m_TEX0.TBP0, s->m_TEX0.PSM))
++				{
++					m_src.RemoveAt(s);
+ 				}
+ 			}
+ 		}

@@ -53,8 +53,8 @@ def build_host():
     return OUTPUT / "vpn3-host.exe"
 
 
-def write_guest_headers(destination):
-    runtime = source / "ps2xRuntime/include"
+def write_guest_headers(destination, *, runtime=None):
+    runtime = runtime or source / "ps2xRuntime/include"
     destination.mkdir(parents=True, exist_ok=True)
     nested = destination / "runtime"
     nested.mkdir(exist_ok=True)

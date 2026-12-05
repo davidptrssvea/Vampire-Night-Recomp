@@ -1,0 +1,182 @@
+diff --git a/ext/kzgs/include/kzgs.h b/ext/kzgs/include/kzgs.h
+index f49448c..a92a5ab 100644
+--- a/ext/kzgs/include/kzgs.h
++++ b/ext/kzgs/include/kzgs.h
+@@ -30,6 +30,7 @@ enum class KzgsRenderer : int
+ 	D3D11 = 0,
+ 	D3D12 = 1,
+ 	Vulkan = 2,
++	OpenGL = 4,
+ 	Software = 3, // PCSX2's software rasterizer (reference/debugging; presents through D3D11)
+ };
+ 
+diff --git a/ext/kzgs/shim/EmuShims.cpp b/ext/kzgs/shim/EmuShims.cpp
+index 4833114..38bc63d 100644
+--- a/ext/kzgs/shim/EmuShims.cpp
++++ b/ext/kzgs/shim/EmuShims.cpp
+@@ -20,7 +20,7 @@
+ #include "VMManager.h"
+ 
+ #include "common/CrashHandler.h"
+-#include "common/RedtapeWindows.h"
++#include <sys/mman.h>
+ #include "BuildVersion.h"
+ 
+ // ---- EE globals that PCSX2 headers bind static references to (Dmac.h, R5900.h) ---------------------------------------
+@@ -33,7 +33,7 @@ alignas(16) cpuRegistersPack _cpuRegistersPack;
+ u8* SysMemory::GetCodePtr(size_t offset)
+ {
+ 	static u8* s_swrec = []() -> u8* {
+-		const uintptr_t image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
++		const uintptr_t image = reinterpret_cast<uintptr_t>(&SysMemory::GetCodePtr);
+ 		constexpr uintptr_t step = 0x10000000; // 256 MB
+ 		for (uintptr_t d = step; d < 0x70000000; d += step)
+ 		{
+@@ -41,12 +41,18 @@ u8* SysMemory::GetCodePtr(size_t offset)
+ 			{
+ 				if (!hint)
+ 					continue;
+-				if (void* p = VirtualAlloc(reinterpret_cast<void*>(hint), HostMemoryMap::SWrecSize,
+-						MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE))
++				void* p = mmap(reinterpret_cast<void*>(hint), HostMemoryMap::SWrecSize,
++					PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++				if (p == MAP_FAILED)
++					continue;
++				const uintptr_t begin = reinterpret_cast<uintptr_t>(p);
++				const uintptr_t distance = begin > image ? begin - image : image - begin;
++				if (distance < 0x70000000)
+ 					return static_cast<u8*>(p);
++				munmap(p, HostMemoryMap::SWrecSize);
+ 			}
+ 		}
+-		return static_cast<u8*>(VirtualAlloc(nullptr, HostMemoryMap::SWrecSize, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
++		return nullptr;
+ 	}();
+ 	if (offset < HostMemoryMap::SWrecOffset || offset > HostMemoryMap::SWrecOffset + HostMemoryMap::SWrecSize || !s_swrec)
+ 		return nullptr;
+diff --git a/ext/kzgs/shim/HostShim.cpp b/ext/kzgs/shim/HostShim.cpp
+index 85b85e1..5ced484 100644
+--- a/ext/kzgs/shim/HostShim.cpp
++++ b/ext/kzgs/shim/HostShim.cpp
+@@ -7,15 +7,16 @@
+ #include "Host.h"
+ 
+ #include "common/Console.h"
+-#include "common/RedtapeWindows.h"
+ #include "common/SmallString.h"
+ #include "common/StringUtil.h"
+ #include "common/WindowInfo.h"
+ 
+ #include <cstdarg>
+ #include <mutex>
++#include <X11/Xlib.h>
+ 
+ static void* s_hwnd = nullptr;
++static Display* s_display = nullptr;
+ static std::mutex s_error_lock;
+ static std::string s_last_error;
+ 
+@@ -56,21 +57,30 @@ std::optional<WindowInfo> Host::AcquireRenderWindow(bool recreate_window)
+ 		return wi;
+ 	}
+ 
+-	const HWND hwnd = static_cast<HWND>(s_hwnd);
+-	RECT rc = {};
+-	GetClientRect(hwnd, &rc);
+-	wi.type = WindowInfo::Type::Win32;
++	if (!s_display)
++		s_display = XOpenDisplay(nullptr);
++	XWindowAttributes attrs{};
++	if (!s_display || !XGetWindowAttributes(s_display, reinterpret_cast<Window>(s_hwnd), &attrs))
++	{
++		RecordError("OpenGL", "Could not query the X11 window.");
++		return std::nullopt;
++	}
++	wi.type = WindowInfo::Type::X11;
+ 	wi.window_handle = s_hwnd;
+-	wi.surface_width = static_cast<u32>(std::max<LONG>(rc.right - rc.left, 1));
+-	wi.surface_height = static_cast<u32>(std::max<LONG>(rc.bottom - rc.top, 1));
+-	const UINT dpi = GetDpiForWindow(hwnd);
+-	wi.surface_scale = dpi ? static_cast<float>(dpi) / 96.0f : 1.0f;
++	wi.display_connection = s_display;
++	wi.surface_width = std::max(attrs.width, 1);
++	wi.surface_height = std::max(attrs.height, 1);
+ 	if (const std::optional<float> rr = WindowInfo::QueryRefreshRateForWindow(wi); rr.has_value())
+ 		wi.surface_refresh_rate = rr.value();
+ 	return wi;
+ }
+ 
+-void Host::ReleaseRenderWindow() {}
++void Host::ReleaseRenderWindow()
++{
++	if (s_display)
++		XCloseDisplay(s_display);
++	s_display = nullptr;
++}
+ void Host::BeginPresentFrame() {}
+ bool Host::IsFullscreen() { return false; }
+ void Host::SetFullscreen(bool enabled) {}
+diff --git a/ext/kzgs/shim/ImGuiShim.cpp b/ext/kzgs/shim/ImGuiShim.cpp
+index db9046b..1442a0a 100644
+--- a/ext/kzgs/shim/ImGuiShim.cpp
++++ b/ext/kzgs/shim/ImGuiShim.cpp
+@@ -28,8 +28,6 @@
+ #include <memory>
+ #include <string>
+ 
+-// GImGui is renamed to KzGImGui by kzgs_imgui_rename.h, which makes imgui.cpp skip its own definition.
+-ImGuiContext* GImGui = nullptr;
+ 
+ static Common::Timer s_last_render_time;
+ static ImFont* s_pause_font = nullptr;
+diff --git a/ext/kzgs/src/kzgs.cpp b/ext/kzgs/src/kzgs.cpp
+index b356d5a..06fb8e6 100644
+--- a/ext/kzgs/src/kzgs.cpp
++++ b/ext/kzgs/src/kzgs.cpp
+@@ -13,7 +13,7 @@
+ #include "common/Console.h"
+ #include "common/FileSystem.h"
+ #include "common/Path.h"
+-#include "common/RedtapeWindows.h"
++#include <pthread.h>
+ #include "common/StringUtil.h"
+ 
+ #include <array>
+@@ -218,10 +218,7 @@ namespace
+ 	// ---------------------------------------------------------------------------------------------------------------
+ 	static std::string ExeDir()
+ 	{
+-		wchar_t buf[MAX_PATH * 2];
+-		const DWORD len = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+-		std::string path = StringUtil::WideStringToUTF8String(std::wstring_view(buf, len));
+-		return std::string(Path::GetDirectory(path));
++		return std::string(Path::GetDirectory(FileSystem::GetProgramPath()));
+ 	}
+ 
+ 	static GSRendererType ToRendererType(KzgsRenderer r)
+@@ -230,6 +227,7 @@ namespace
+ 		{
+ 			case KzgsRenderer::D3D12: return GSRendererType::DX12;
+ 			case KzgsRenderer::Vulkan: return GSRendererType::VK;
++			case KzgsRenderer::OpenGL: return GSRendererType::OGL;
+ 			case KzgsRenderer::Software: return GSRendererType::SW;
+ 			case KzgsRenderer::D3D11:
+ 			default: return GSRendererType::DX11;
+@@ -351,7 +349,7 @@ namespace
+ 		else
+ 		{
+ 			msg += '\n';
+-			OutputDebugStringA(msg.c_str());
++			std::fputs(msg.c_str(), stderr);
+ 		}
+ 	}
+ 
+@@ -767,7 +765,7 @@ namespace
+ 
+ 	static void GSThreadMain(KzgsConfig cfg, OpenResult* result)
+ 	{
+-		SetThreadDescription(GetCurrentThread(), L"kzgs GS thread");
++		pthread_setname_np(pthread_self(), "kzgs GS thread");
+ 
+ 		SetupFolders(cfg);
+ 		const Pcsx2Config::GSOptions opts = MakeOptions(cfg);

@@ -1,0 +1,19 @@
+diff --git a/ext/kzgs/shim/ImGuiShim.cpp b/ext/kzgs/shim/ImGuiShim.cpp
+index fffc405..5c0d11a 100644
+--- a/ext/kzgs/shim/ImGuiShim.cpp
++++ b/ext/kzgs/shim/ImGuiShim.cpp
+@@ -346,14 +346,8 @@ namespace
+ 	{
+ 		ImGui::PushItemWidth(width);
+ 		DrawSightSettings(frame.settings, 0);
+-#ifdef _WIN32
+ 		ImGui::Combo("Player input", &frame.settings.playerMode,
+ 			"Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0Single Player (Player 2 Off)\0");
+-#else
+-		int mode = frame.settings.playerMode == vpn3::SinglePlayer ? 2 : frame.settings.playerMode;
+-		if (ImGui::Combo("Player input", &mode, "Automatic\0Mouse + Controller\0Single Player (Player 2 Off)\0"))
+-			frame.settings.playerMode = mode == 2 ? vpn3::SinglePlayer : mode;
+-#endif
+ 		ImGui::PopItemWidth();
+ 		ImGui::Spacing();
+ 		for (int action = 0; action < vpn3::ControlCount; ++action)

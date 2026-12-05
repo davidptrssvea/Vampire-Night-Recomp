@@ -2,7 +2,13 @@
 
 const Vpn3GuestApi *vpn3GuestApi = nullptr;
 
-extern "C" __declspec(dllexport) bool vpn3AttachGuest(const Vpn3GuestApi *api, Vpn3GuestTable *table)
+#ifdef _WIN32
+#define VPN3_EXPORT __declspec(dllexport)
+#else
+#define VPN3_EXPORT __attribute__((visibility("default")))
+#endif
+
+extern "C" VPN3_EXPORT bool vpn3AttachGuest(const Vpn3GuestApi *api, Vpn3GuestTable *table)
 {
     if (!api || !table || api->version != vpn3GuestApiVersion ||
         api->contextSize != sizeof(R5900Context) ||

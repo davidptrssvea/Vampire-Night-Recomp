@@ -44,11 +44,15 @@ def find_dump(folder: Path, chd_dll: Path) -> dict[str, Path]:
         if error.filename == str(folder):
             raise error
 
+    def directory_priority(name):
+        lower = name.casefold()
+        return lower not in {"rom", "roms", "bios"}, lower.startswith("."), lower
+
     for location, directories, names in os.walk(folder, onerror=check_root):
         location = Path(location)
         # Windows junctions can lead back to a visited folder or out of the selected tree.
         directories[:] = sorted((name for name in directories if not (location / name).is_junction()),
-                                key=str.casefold)
+                                key=directory_priority)
         for name in sorted(names, key=lambda value: (value.casefold() != "r27v1602f.8g", value.casefold())):
             path = location / name
             try:

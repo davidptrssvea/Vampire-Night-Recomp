@@ -1,0 +1,229 @@
+diff --git a/bin/resources/shaders/opengl/present.glsl b/bin/resources/shaders/opengl/present.glsl
+index da1e842..22c12d7 100644
+--- a/bin/resources/shaders/opengl/present.glsl
++++ b/bin/resources/shaders/opengl/present.glsl
+@@ -72,6 +72,57 @@ vec4 ps_crt(uint i)
+ 	return sample_c() * clamp((mask[i] + 0.5f), 0.0f, 1.0f);
+ }
+ 
++#ifdef ps_vpn3_arcade_crt
++vec3 vpn3_linear_sample(vec2 uv, vec2 low, vec2 high)
++{
++	vec3 rgb = textureLod(TextureSampler, clamp(uv, low, high), 0.0).rgb;
++	return rgb * rgb;
++}
++
++void ps_vpn3_arcade_crt()
++{
++	vec2 source_delta = u_source_rect.zw - u_source_rect.xy;
++	vec2 relative = (PSin_t - u_source_rect.xy) / source_delta;
++	vec2 pixel = relative * u_target_size;
++	vec2 glass = relative * 2.0 - 1.0;
++	const vec2 curvature = vec2(CRT_WARP_X, CRT_WARP_Y) / 1000.0;
++	vec2 warped = glass * (1.0 + curvature * glass.yx * glass.yx);
++	vec2 uv = warped * 0.5 + 0.5;
++
++	vec2 tex = u_source_rect.xy + uv * source_delta;
++	vec2 low = u_source_rect.xy + u_rcp_source_resolution * 0.5;
++	vec2 high = u_source_rect.zw - u_rcp_source_resolution * 0.5;
++	vec2 ray = source_delta / vec2(640.0, 448.0);
++	vec3 core = vpn3_linear_sample(tex, low, high);
++	vec3 sides = (vpn3_linear_sample(tex - vec2(ray.x * 1.4, 0), low, high) +
++	              vpn3_linear_sample(tex + vec2(ray.x * 1.4, 0), low, high)) * 0.5;
++	vec3 adjacent = (vpn3_linear_sample(tex - vec2(0, ray.y * 1.8), low, high) +
++	                 vpn3_linear_sample(tex + vec2(0, ray.y * 1.8), low, high)) * 0.5;
++	vec3 scatter = sides * 0.55 + adjacent * 0.45;
++	vec3 halo = max(scatter - 0.08, 0.0) * (0.27 * CRT_GLOW / 100.0);
++	vec3 picture = mix(core, sides, 0.12 * CRT_BLEED / 100.0);
++
++	const float visible_lines = 224.0;
++	float luminance = dot(picture, vec3(0.2126, 0.7152, 0.0722));
++	float line_distance = abs(fract(uv.y * visible_lines) - 0.5);
++	float beam_width = mix(0.22, 0.40, sqrt(clamp(luminance, 0.0, 1.0)));
++	float beam = exp2(-1.6 * (line_distance / beam_width) * (line_distance / beam_width));
++	float scan_strength = smoothstep(1.7, 4.0, u_target_size.y / visible_lines) * (CRT_SCANLINES / 100.0);
++	picture *= mix(1.0, 0.60 + 0.50 * beam, scan_strength);
++
++	float phase = fract((floor(pixel.x) + mod(floor(pixel.y * 0.5), 2.0)) / 3.0);
++	vec3 phosphor = 0.83 + 0.25 *
++		(1.0 - clamp(abs(phase - vec3(0.0, 0.333333, 0.666667)) * 3.0, 0.0, 1.0));
++	picture *= mix(vec3(1.0), phosphor, smoothstep(450.0, 900.0, u_target_size.y) * (CRT_MASK / 100.0));
++
++	vec2 corner = abs(warped) - 0.946;
++	float edge = length(max(corner, 0.0)) + min(max(corner.x, corner.y), 0.0) - 0.054;
++	float aperture = clamp(0.5 - edge / max(fwidth(edge), 0.0001), 0.0, 1.0);
++	float vignette = 1.0 - (0.11 * CRT_VIGNETTE / 100.0) * clamp(dot(glass, glass) * 0.55, 0.0, 1.0);
++	SV_Target0 = vec4(sqrt(clamp((picture + halo) * vignette, 0.0, 1.0)) * aperture, 1.0);
++}
++#endif
++
+ #ifdef ps_copy
+ void ps_copy()
+ {
+diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index b5c7cc6..f659dea 100644
+--- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -29,6 +29,7 @@
+ #include <deque>
+ #include <thread>
+ #include <mutex>
++#include "kzgs_vpn3_crt.h"
+ 
+ static void DumpGSPrivRegs(const GSPrivRegSet& r, const std::string& filename);
+ 
+@@ -1115,7 +1116,10 @@ bool GSRenderer::SaveSnapshotToMemory(u32 window_width, u32 window_height, bool
+ 		if (dl)
+ 		{
+ 			const GSVector4i rc(0, 0, draw_width, draw_height);
+-			g_gs_device->StretchRect(current, src_uv, rt, GSVector4(rc), ShaderConvert::TRANSPARENCY_FILTER, Biln);
++			if (vpn3::arcadeCrtEnabled() && g_gs_device->GetRenderAPI() == RenderAPI::OpenGL)
++				g_gs_device->PresentRect(current, src_uv, rt, GSVector4(rc), PresentShader::COPY, 0.0f, Biln);
++			else
++				g_gs_device->StretchRect(current, src_uv, rt, GSVector4(rc), ShaderConvert::TRANSPARENCY_FILTER, Biln);
+ 			dl->CopyFromTexture(rc, rt, rc, 0);
+ 			dl->Flush();
+ 
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+index a0a2eff..f9b3021 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.cpp
+@@ -9,6 +9,8 @@
+ #include "GS/GSPerfMon.h"
+ #include "GS/GSUtil.h"
+ #include "Host.h"
++#include "kzgs_vpn3_crt.h"
++#include "kzgs_vpn3_lightgun_frame.h"
+ 
+ #include "common/Console.h"
+ #include "common/Error.h"
+@@ -582,24 +584,41 @@ bool GSDeviceOGL::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
+ 
+ 		std::string present_vs(GetShaderSource("vs_main", GL_VERTEX_SHADER, *shader));
+ 
++		const auto build_present = [&](GLProgram& program, const char* name, const std::string& source) {
++			const std::string ps(GetShaderSource(name, GL_FRAGMENT_SHADER, source));
++			if (!m_shader_cache.GetProgram(&program, present_vs, ps))
++				return false;
++			program.SetFormattedName("Present pipe %s", name);
++			program.RegisterUniform("u_source_rect");
++			program.RegisterUniform("u_target_rect");
++			program.RegisterUniform("u_source_size");
++			program.RegisterUniform("u_target_size");
++			program.RegisterUniform("u_target_resolution");
++			program.RegisterUniform("u_rcp_target_resolution");
++			program.RegisterUniform("u_source_resolution");
++			program.RegisterUniform("u_rcp_source_resolution");
++			program.RegisterUniform("u_time");
++			return true;
++		};
++
+ 		for (size_t i = 0; i < std::size(m_present); i++)
+ 		{
+-			const char* name = ShaderEntryPoint(static_cast<PresentShader>(i));
+-			const std::string ps(GetShaderSource(name, GL_FRAGMENT_SHADER, *shader));
+-			if (!m_shader_cache.GetProgram(&m_present[i], present_vs, ps))
++			if (!build_present(m_present[i], ShaderEntryPoint(static_cast<PresentShader>(i)), *shader))
++				return false;
++		}
++
++		static_assert(std::tuple_size_v<decltype(m_vpn3_crt)> + 1 == vpn3::crtProfiles.size());
++		for (size_t i = 1; i < vpn3::crtProfiles.size(); ++i)
++		{
++			const auto& profile = vpn3::crtProfiles[i];
++			const std::string source = fmt::format(
++				"#define CRT_WARP_X {}\n#define CRT_WARP_Y {}\n#define CRT_GLOW {}\n"
++				"#define CRT_BLEED {}\n#define CRT_SCANLINES {}\n#define CRT_MASK {}\n"
++				"#define CRT_VIGNETTE {}\n{}",
++				profile.warpX, profile.warpY, profile.glow, profile.bleed, profile.scanlines,
++				profile.mask, profile.vignette, *shader);
++			if (!build_present(m_vpn3_crt[i - 1], "ps_vpn3_arcade_crt", source))
+ 				return false;
+-			m_present[i].SetFormattedName("Present pipe %s", name);
+-
+-			// This is a bit disgusting, but it saves allocating a UBO when no shaders currently need it.
+-			m_present[i].RegisterUniform("u_source_rect");
+-			m_present[i].RegisterUniform("u_target_rect");
+-			m_present[i].RegisterUniform("u_source_size");
+-			m_present[i].RegisterUniform("u_target_size");
+-			m_present[i].RegisterUniform("u_target_resolution");
+-			m_present[i].RegisterUniform("u_rcp_target_resolution");
+-			m_present[i].RegisterUniform("u_source_resolution");
+-			m_present[i].RegisterUniform("u_rcp_source_resolution");
+-			m_present[i].RegisterUniform("u_time");
+ 		}
+ 	}
+ 
+@@ -1150,6 +1169,8 @@ void GSDeviceOGL::DestroyResources()
+ 
+ 	for (GLProgram& prog : m_present)
+ 		prog.Destroy();
++	for (GLProgram& prog : m_vpn3_crt)
++		prog.Destroy();
+ 
+ 	for (auto& prog : m_convert.ps)
+ 		prog.Destroy();
+@@ -2073,12 +2094,39 @@ void GSDeviceOGL::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture
+ 	CommitClear(sTex, true);
+ 
+ 	const GSVector2i ds(dTex ? dTex->GetSize() : GSVector2i(GetWindowWidth(), GetWindowHeight()));
++	GSVector4 target = dRect;
++	if (dTex)
++		OMSetRenderTargets(dTex, nullptr, nullptr);
++
++	const auto frame = dTex ? vpn3::LightgunFrame{} : vpn3::lightgunFrame(ds.x, ds.y, vpn3::lightgunBorderStrength());
++	if (frame.white)
++	{
++		const int left = frame.black, bottom = frame.black;
++		const int right = ds.x - frame.black, top = ds.y - frame.black, white = frame.white;
++		const GSVector4i strips[] = {
++			{left, bottom, right, bottom + white}, {left, top - white, right, top},
++			{left, bottom + white, left + white, top - white}, {right - white, bottom + white, right, top - white},
++		};
++		constexpr float color[] = {1, 1, 1, 1};
++		OMSetColorMaskState();
++		for (const GSVector4i& strip : strips)
++		{
++			SetScissor(strip);
++			glClearBufferfv(GL_COLOR, 0, color);
++		}
++		SetScissor(GSVector4i::loadh(ds));
++		target = GSVector4(static_cast<float>(frame.x), static_cast<float>(ds.y - frame.y - frame.height),
++			static_cast<float>(frame.x + frame.width), static_cast<float>(ds.y - frame.y));
++	}
++
+ 	DisplayConstantBuffer cb;
+ 	cb.SetSource(sRect, sTex->GetSize());
+-	cb.SetTarget(dRect, ds);
++	cb.SetTarget(target, ds);
+ 	cb.SetTime(shaderTime);
+ 
+-	GLProgram& prog = m_present[static_cast<int>(shader)];
++	const int crt = vpn3::arcadeCrtSetting().load(std::memory_order_relaxed);
++	const bool use_crt = shader == PresentShader::COPY && crt > 0;
++	GLProgram& prog = use_crt ? m_vpn3_crt[crt - 1] : m_present[static_cast<int>(shader)];
+ 	prog.Bind();
+ 	prog.Uniform4fv(0, cb.SourceRect.F32);
+ 	prog.Uniform4fv(1, cb.TargetRect.F32);
+@@ -2102,8 +2150,7 @@ void GSDeviceOGL::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture
+ 	// 1/ consistency between several pass rendering (interlace)
+ 	// 2/ in case some GS code expect thing in dx order.
+ 	// Only flipping the backbuffer is transparent (I hope)...
+-	const GSVector4 flip_sr(sRect.xwzy());
+-	DrawStretchRect(flip_sr, dRect, ds);
++	DrawStretchRect(dTex ? sRect : sRect.xwzy(), target, ds);
+ }
+ 
+ void GSDeviceOGL::UpdateCLUTTexture(GSTexture* sTex, float sScale, u32 offsetX, u32 offsetY, GSTexture* dTex, u32 dOffset, u32 dSize)
+diff --git a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+index d42d3d2..9e1f8af 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
++++ b/pcsx2/GS/Renderers/OpenGL/GSDeviceOGL.h
+@@ -212,6 +212,7 @@ private:
+ 	}
+ 
+ 	GLProgram m_present[static_cast<int>(PresentShader::Count)];
++	std::array<GLProgram, 3> m_vpn3_crt;
+ 
+ 	struct
+ 	{

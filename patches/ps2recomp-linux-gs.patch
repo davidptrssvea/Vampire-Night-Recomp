@@ -1,0 +1,91 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_kzgs_backend.cpp b/ps2xRuntime/src/lib/gs/gs_kzgs_backend.cpp
+index 0f4bc08..76124b6 100644
+--- a/ps2xRuntime/src/lib/gs/gs_kzgs_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_kzgs_backend.cpp
+@@ -4,6 +4,12 @@
+ #include "runtime/vpn3_resolution.h"
+ #include "kzgs.h"
+ #include "vpn3_lightgun_frame.h"
++#ifdef __linux__
++#define GLFW_INCLUDE_NONE
++#define GLFW_EXPOSE_NATIVE_X11
++#include <GLFW/glfw3.h>
++#include <GLFW/glfw3native.h>
++#endif
+ 
+ #include <array>
+ #include <atomic>
+@@ -33,6 +39,14 @@ namespace ps2x::hardware_gs
+         privilegedRegisters.fill(0u);
+         renderedFrames.store(0u, std::memory_order_relaxed);
+         config = KzgsConfig{};
++#ifdef __linux__
++        if (window)
++            window = reinterpret_cast<void *>(glfwGetX11Window(static_cast<GLFWwindow *>(window)));
++        config.renderer = KzgsRenderer::OpenGL;
++        constexpr const char *rendererName = "OpenGL";
++#else
++        constexpr const char *rendererName = "Direct3D 11";
++#endif
+         const float aspect = vpn3::selectedAspect();
+         if (aspect == 16.0f / 9.0f)
+             config.aspect = KzgsAspect::Ratio16_9;
+@@ -85,12 +99,12 @@ namespace ps2x::hardware_gs
+         std::string error;
+         if (!kzgsOpen(window, config, privilegedRegisters.data(), &error))
+         {
+-            std::fprintf(stderr, "[GS] Direct3D 11 initialization failed: %s\n", error.c_str());
++            std::fprintf(stderr, "[GS] %s initialization failed: %s\n", rendererName, error.c_str());
+             return false;
+         }
+         kzgsSetWideRatio(aspect == 14.0f / 9.0f ? aspect : 0.0f);
+-        std::fprintf(stderr, "[GS] Direct3D 11 enabled (internal raster scale %dx)\n", config.upscale);
++        std::fprintf(stderr, "[GS] %s enabled (internal raster scale %dx)\n", rendererName, config.upscale);
+         std::fprintf(stderr, "[GS] AA=%s AF=%d\n", config.fxaa ? "FXAA" : "off", config.anisotropy);
+         std::fprintf(stderr, "[GS] VSync %s\n", config.vsync ? "on" : "off");
+         return true;
+     }
+@@ -173,6 +187,11 @@ namespace ps2x::hardware_gs
+         int h = 0;
+         if (!kzgsReadback(pixels, w, h, outputWidth, outputHeight) || w <= 0 || h <= 0)
+             return false;
++#ifdef __linux__
++        // The GS alpha channel is game state, not transparency in a displayed frame.
++        for (size_t alpha = 3; alpha < pixels.size(); alpha += 4)
++            pixels[alpha] = 0xff;
++#endif
+         width = static_cast<uint32_t>(w);
+         height = static_cast<uint32_t>(h);
+         return true;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 08ea507..395434b 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -3860,8 +3860,18 @@ void PS2Runtime::run()
+     const uint64_t resolutionTick = resolutionTickValue ? std::strtoull(resolutionTickValue, nullptr, 10) : 0u;
+     bool capturedResolution = false;
+     const char *screenshotDirectory = arcadePlay ? std::getenv("VPN3_SCREENSHOT_DIR") : nullptr;
++#ifdef __linux__
++    const bool presentToWindow = true; // OpenGL uses the X11 window, including on an isolated test display.
++#else
+     const bool presentToWindow = !hiddenProbe || std::getenv("VPN3_TEST_PRESENT_SIZE");
++#endif
+     gpuPresentation = ps2x::hardware_gs::open(presentToWindow ? GetWindowHandle() : nullptr);
++    if (!gpuPresentation && std::getenv("VPN3_REQUIRE_HARDWARE_GS"))
++    {
++        UnloadTexture(frameTex);
++        CloseWindow();
++        throw std::runtime_error("The requested hardware renderer could not start");
++    }
+     if (!gpuPresentation && resolution->rasterScale > 1)
+     {
+         std::fprintf(stderr, "[VPN3 resolution] %s requires Direct3D 11\n", resolution->label);
+@@ -3869,7 +3879,7 @@ void PS2Runtime::run()
+         {
+             BeginDrawing();
+             ClearBackground(BLACK);
+-            DrawText("Direct3D 11 could not start.", 24, 24, 20, WHITE);
++            DrawText("The hardware renderer could not start.", 24, 24, 20, WHITE);
+             DrawText("Close the window to change the graphics settings.", 24, 54, 18, WHITE);
+             EndDrawing();
+         }

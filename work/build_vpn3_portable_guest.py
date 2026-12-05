@@ -1,4 +1,4 @@
-"""Import an arcade dump and compile its code using the bundled LLVM compiler."""
+"""Import an arcade dump and compile its code for the portable host."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,18 +11,22 @@ import shutil
 import subprocess
 import sys
 
-from build_vpn3_tools import env, flags, tools, work
+from build_vpn3_tools import build, env, flags, tools, windows, work
 from build_vpn3_windows_release import SCRIPTS, run, stage, translate
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 LLVM = tools / "llvm-mingw/bin/x86_64-w64-mingw32-clang++.exe"
-INCLUDES = tools / "guest-include"
+INCLUDES = (tools if windows else build) / "guest-include"
+HOST = (tools / "vpn3-host.exe") if windows else (build / "vpn3-host")
+MODULE = "vpn3-guest.dll" if windows else "vpn3-guest.so"
 GIB = 1024 ** 3
 
 
 def build_workers():
     # Clang processes run at below-normal priority and leave capacity for other apps.
     cpu_budget = max(1, (os.cpu_count() or 2) // 2)
+    if not windows:
+        return min(3, cpu_budget)
 
     class MemoryStatus(ctypes.Structure):
         _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
@@ -166,12 +170,17 @@ def compile_guest(job, scratch, compiler, headers, jobs, optimization):
         if path not in weights:
             weights[path] = path.stat().st_size
     shared = target / "guest-prefix.h"
-    write_source(shared, '#include <stdexcept>\n#include "ps2_runtime_macros.h"\n'
-                 '#include "ps2_syscalls.h"\n#include "ps2_stubs.h"\n')
-    pch = shared.with_suffix(".pch")
+    prefix = '#include <stdexcept>\n#include "ps2_runtime_macros.h"\n'
+    if not windows:
+        prefix += 'using std::isnan;\n'
+    write_source(shared, prefix + '#include "ps2_syscalls.h"\n#include "ps2_stubs.h"\n')
+    if not windows:
+        build_options += ("-fPIC", "-fvisibility=hidden")
+    clang = windows or "clang" in compiler.name
+    pch = shared.with_suffix(".pch") if clang else shared.with_suffix(".h.gch")
     try:
         run([compiler, *build_options, "-x", "c++-header", shared, "-o", pch], target / "pch.log", cwd=target)
-        build_options += ("-include-pch", pch)
+        build_options += ("-include-pch", pch) if clang else ("-include", shared)
     except RuntimeError as error:
         print(f"Compiling without the shared header cache. {error}", flush=True)
 
@@ -201,24 +210,32 @@ def compile_guest(job, scratch, compiler, headers, jobs, optimization):
     objects = [pending[source].result() for source in sources]
     response = target / "link.rsp"
     response.write_text("\n".join(f'"{obj.name}"' for obj in objects) + "\n", encoding="utf-8")
-    pending = scratch / "vpn3-guest.pending.dll"
+    pending = scratch / f".pending-{MODULE}"
     report("finish")
-    run([compiler, "-shared", "-static", "-o", pending, "@link.rsp"], target / "link.log", cwd=target)
-    pending.replace(scratch / "vpn3-guest.dll")
+    link_options = ("-static",) if windows else ("-Wl,-z,defs",)
+    run([compiler, "-shared", *link_options, "-o", pending, "@link.rsp"], target / "link.log", cwd=target)
+    pending.replace(scratch / MODULE)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("dongle", "disc", "bios"):
         parser.add_argument(f"--{option}", type=Path)
-    parser.add_argument("--compiler", type=Path, default=LLVM)
+    parser.add_argument("--compiler", type=Path, default=LLVM if windows else shutil.which("g++"))
     parser.add_argument("--headers", type=Path, default=INCLUDES)
-    parser.add_argument("--host", type=Path, default=tools / "vpn3-host.exe")
+    parser.add_argument("--host", type=Path, default=HOST)
     parser.add_argument("--reuse-game-data", action="store_true")
     parser.add_argument("--reuse-sources", action="store_true")
     parser.add_argument("--jobs", type=int, choices=range(1, 7), default=None)
     parser.add_argument("--unoptimized", action="store_true")
     args = parser.parse_args()
+    if not args.compiler:
+        parser.error("No C++ compiler found. Install g++ or specify --compiler.")
+    if not windows:
+        if not os.environ.get("VPN3_BUILD_WORKSPACE") or not os.environ.get("VPN3_BUILD_TOOLCHAIN"):
+            parser.error("Set VPN3_BUILD_WORKSPACE and VPN3_BUILD_TOOLCHAIN to dedicated Linux directories.")
+        if not (args.headers / "guest_call_list.h").is_file():
+            parser.error(f"Build the native Linux engine first. Missing headers in {args.headers}")
     jobs = args.jobs or build_workers()
     args.sram = None
     if not args.reuse_game_data and not args.reuse_sources:
@@ -243,7 +260,8 @@ def main():
         generate_overrides(job, scratch, logs)
     compile_guest(job, scratch, args.compiler.resolve(), args.headers.resolve(), jobs,
                   "-O0" if args.unoptimized else "-O1")
-    shutil.copyfile(args.host, scratch / "v6-practice-records.exe")
+    if windows:
+        shutil.copyfile(args.host, scratch / "v6-practice-records.exe")
     report("ready")
 
 

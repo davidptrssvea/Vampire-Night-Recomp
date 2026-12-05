@@ -33,12 +33,7 @@ LEGACY_EXECUTABLE = "Vampire Night Export.exe"
 INSTALL_DATA = ".vpn3"
 INSTALL_MARKER = "vampire-night-installation"
 LOCATION_FILE = "installation.json"
-LAUNCHER_FILES = (
-    Path("tools/vpn3-host.exe"),
-    Path("outputs/vpn3-prototype/vampire_night_sound_test.py"),
-    Path("setup.pyw"),
-    LAUNCHER.relative_to(APP),
-)
+LAUNCHER_FILES = (Path("tools/vpn3-host.exe"), Path("setup.pyw"), LAUNCHER.relative_to(APP))
 
 
 class DumpFile(NamedTuple):

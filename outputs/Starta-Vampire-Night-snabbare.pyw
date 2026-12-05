@@ -1,4 +1,4 @@
-"""Start the locally built Direct3D 11 version of Vampire Night Export."""
+"""Settings and startup for Vampire Night Recomp."""
 
 import argparse
 import ctypes
@@ -351,17 +351,21 @@ def mixer_fader_style(window, style):
 
 
 def launcher_theme(window):
-    from tkinter import ttk
+    from tkinter import PhotoImage, ttk
     from tkinter.font import Font, families
 
     available = {name.casefold() for name in families(window)}
-    body = ("Bahnschrift" if "bahnschrift" in available else "Segoe UI", 11)
-    title = ("Georgia" if "georgia" in available else "Segoe UI", 23, "bold")
+    body = (next((font for font in ("Bahnschrift", "Segoe UI", "DejaVu Sans") if font.casefold() in available),
+                 "TkDefaultFont"), 11)
+    title = (next((font for font in ("Georgia", "DejaVu Serif", "Segoe UI") if font.casefold() in available),
+                  "TkDefaultFont"), 23, "bold")
     style = ttk.Style(window)
     style.theme_use("clam")
     window.configure(background=INK)
     if os.name == "nt" and BRAND_ICON.with_suffix(".ico").is_file():
         window.iconbitmap(default=str(BRAND_ICON.with_suffix(".ico")))
+    elif os.name != "nt" and BRAND_ICON.with_suffix(".png").is_file():
+        window.iconphoto(True, PhotoImage(master=window, file=str(BRAND_ICON.with_suffix(".png"))))
     style.configure(".", background=PANEL, foreground=TEXT, font=body,
                     bordercolor=BORDER, darkcolor=PANEL, lightcolor=PANEL, troughcolor=FIELD,
                     selectbackground=ACCENT, selectforeground=TEXT, focuscolor="#f5a4b0")
@@ -902,19 +906,22 @@ def game_settings_environment(settings, launch_practice):
     return env
 
 
-def run_game(command, directory, env, settings, launch_practice, settings_path, pause_path, *, wait_for_exit=False):
-    with (directory / "play-d3d11.log").open("wb") as log:
+def run_game(command, directory, env, settings, launch_practice, settings_path, pause_path, *,
+             wait_for_exit=False, log_path=None):
+    log_path = log_path or directory / "play-d3d11.log"
+    with log_path.open("wb") as log:
         while True:
             child = subprocess.Popen(command, cwd=directory,
                                      env=env | game_settings_environment(settings, launch_practice),
-                                     creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL,
                                      stdout=log, stderr=subprocess.STDOUT)
-            try:
-                message = f"Performance CPU sets selected for the game. {select_performance_cores(child.pid)}\n"
-            except (AttributeError, OSError, ValueError) as error:
-                message = f"Windows will select CPU cores for the game. {error}\n"
-            log.write(message.encode("utf-8"))
-            log.flush()
+            if os.name == "nt":
+                try:
+                    message = f"Performance CPU sets selected for the game. {select_performance_cores(child.pid)}\n"
+                except (AttributeError, OSError, ValueError) as error:
+                    message = f"Windows will select CPU cores for the game. {error}\n"
+                log.write(message.encode("utf-8"))
+                log.flush()
             if not launch_practice:
                 return child.wait() if wait_for_exit else None
             result = child.wait()

@@ -7,7 +7,7 @@ import struct
 import subprocess
 import sys
 
-from build_vpn3_tools import build, env, flags, msvc, source, work
+from build_vpn3_tools import env, flags, msvc, recompiler, source, work
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--source-only", action="store_true")
@@ -65,7 +65,7 @@ mini.write_bytes(image)
 write_map(folder / 'vector-entries.csv', ranges)
 write_recomp_config(folder, 'vector-entries.toml', mini.name, 'vector-entries.csv', 'vector-entries')
 with (folder / 'vector-entries.log').open('wb') as log:
-    subprocess.run([str(build / 'ps2xRecomp/ps2_recomp.exe'), str(folder / 'vector-entries.toml')], cwd=folder,
+    subprocess.run([recompiler, folder / 'vector-entries.toml'], cwd=folder,
                    env=env, creationflags=flags, stdin=subprocess.DEVNULL, stdout=log,
                    stderr=subprocess.STDOUT, check=True, timeout=90)
 

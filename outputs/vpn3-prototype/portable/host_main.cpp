@@ -1,5 +1,10 @@
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -10,7 +15,6 @@
 #include "ps2_syscalls.h"
 #include "runtime/ee_scheduler.h"
 #include "guest_api.h"
-#include <windows.h>
 
 extern const uint32_t g_ps2RecompiledFunctionTableBase = 0x00140000u;
 extern const uint32_t g_ps2RecompiledFunctionTableEnd = 0x00840000u;
@@ -73,6 +77,7 @@ int vpn3RuntimeMain(int argc, char *argv[]);
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
     const auto modulePath = std::filesystem::current_path() / L"vpn3-guest.dll";
     const HMODULE module = LoadLibraryExW(modulePath.c_str(), nullptr,
                                          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
@@ -82,6 +87,16 @@ int main(int argc, char **argv)
         return 2;
     }
     const FARPROC entry = GetProcAddress(module, "vpn3AttachGuest");
+#else
+    const auto modulePath = std::filesystem::current_path() / "vpn3-guest.so";
+    void *module = dlopen(modulePath.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!module)
+    {
+        std::fprintf(stderr, "Could not load the locally compiled guest: %s\n", dlerror());
+        return 2;
+    }
+    const auto entry = dlsym(module, "vpn3AttachGuest");
+#endif
     const auto attach = reinterpret_cast<Vpn3AttachGuest>(entry);
     Vpn3GuestTable table{};
     if (!attach || !attach(&guestApi, &table) || !table.functions || table.base % 4u ||

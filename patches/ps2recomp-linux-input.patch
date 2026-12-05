@@ -1,0 +1,127 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 5b2b25a..39512b4 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -28,11 +28,7 @@
+ #include "kzgs_pause_menu.h"
+ #include "vpn3_crt.h"
+ #include "vpn3_lightgun_frame.h"
+-#if defined(_WIN32)
+-#define GLFW_INCLUDE_NONE
+-#include <GLFW/glfw3.h>
+ #include "vpn3_raw_mouse.h"
+-#endif
+ #endif
+ #include "vpn3_desktop.h"
+ #ifdef VPN3_LOCAL_BOSS_RECIPES
+@@ -161,8 +161,6 @@ namespace
+         settings.resolution = static_cast<int>(&vpn3::selectedResolution() - vpn3::resolutions.data());
+         settings.playerMode = vpn3::setting("VPN3_PLAYER_MODE", vpn3::Automatic, vpn3::Automatic,
+                                             vpn3::SinglePlayer);
+-        if (settings.playerMode == vpn3::TwoLightGuns)
+-            settings.playerMode = vpn3::Automatic;
+         settings.vsync = vpn3::setting("VPN3_VSYNC", 0, 0, 1) != 0;
+         settings.sight = vpn3SightFromEnvironment("VPN3_SIGHT", 0);
+         settings.p2Sight = vpn3SightFromEnvironment("VPN3_P2_SIGHT", 2);
+@@ -3907,8 +3905,6 @@ void PS2Runtime::run()
+         SetExitKey(KEY_NULL);
+         SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+     }
+-#if defined(_WIN32)
+-    vpn3::DesktopSight desktopSight;
+     vpn3::RawMouse rawMouse;
+     const bool rawMouseRequested = (arcadePlay && std::getenv("VPN3_RAW_MOUSE")) ||
+                                    (hiddenProbe && std::getenv("VPN3_TEST_RAW_MOUSE"));
+@@ -3918,8 +3914,10 @@ void PS2Runtime::run()
+         rawMouseReady = rawMouse.attach(GetWindowHandle());
+         std::fprintf(stderr, "[VPN3 INPUT] Raw Input %s\n", rawMouseReady ? "ready" : "registration failed");
+     };
+-    if (rawMouseRequested)
++    if (gpuPresentation && rawMouseRequested)
+         attachRawMouse();
++#ifdef _WIN32
++    vpn3::DesktopSight desktopSight;
+     if (const char *style = std::getenv("VPN3_SIGHT"))
+     {
+         if ((arcadePlay || (hiddenProbe && std::getenv("VPN3_TEST_SIGHT"))) && desktopSight.install(style))
+@@ -4096,8 +4094,8 @@ void PS2Runtime::run()
+         }
+ 
+         const bool twoLightGuns =
+-#if defined(PS2X_HAVE_KZGS) && defined(_WIN32)
+-            arcadePlay && pauseSettings.playerMode == vpn3::TwoLightGuns;
++#if defined(PS2X_HAVE_KZGS)
++            arcadePlay && gpuPresentation && pauseSettings.playerMode == vpn3::TwoLightGuns;
+         if (twoLightGuns && !previousTwoLightGuns && !rawMouseReady)
+             attachRawMouse();
+         previousTwoLightGuns = twoLightGuns;
+@@ -4107,12 +4105,11 @@ void PS2Runtime::run()
+ #endif
+         if (gpuPresentation)
+             PollInputEvents();
+-#if defined(PS2X_HAVE_KZGS) && defined(_WIN32)
++#if defined(PS2X_HAVE_KZGS)
++        rawMouse.poll(arcadePlay && IsWindowFocused() && !pauseMenu);
+         const uint32_t pendingRawPresses = rawMouse.takePresses();
+         const uint32_t rawPresses = rawMouseRequested || twoLightGuns ? pendingRawPresses : 0u;
+         const uint32_t rawPresses2 = twoLightGuns ? rawMouse.takePresses(1) : 0u;
+-#elif defined(PS2X_HAVE_KZGS)
+-        const uint32_t rawPresses = 0;
+ #endif
+ #ifdef PS2X_HAVE_KZGS
+         if (gpuPresentation && arcadePlay)
+@@ -4361,7 +4358,7 @@ void PS2Runtime::run()
+         }
+ #endif
+         const auto bindingPressed = [&](int binding) {
+-#if defined(PS2X_HAVE_KZGS) && defined(_WIN32)
++#if defined(PS2X_HAVE_KZGS)
+             if (binding < 0 && (twoLightGuns || (rawMouseRequested && rawMouse.hasPosition())))
+                 return (rawPresses & (1u << (-binding - 1))) != 0;
+ #endif
+@@ -4439,7 +4436,7 @@ void PS2Runtime::run()
+                 curvature = {crt.warpX / 1000.0, crt.warpY / 1000.0};
+             }
+ #endif
+-#if defined(PS2X_HAVE_KZGS) && defined(_WIN32)
++#if defined(PS2X_HAVE_KZGS)
+             if (rawMouseRequested && !twoLightGuns)
+                 pointer = rawMouse.position(pointer, screenWidth, screenHeight);
+ #endif
+@@ -4460,7 +4457,6 @@ void PS2Runtime::run()
+             priorPointer = pointer;
+             if (twoLightGuns)
+             {
+-#ifdef _WIN32
+                 kzgsSetLightGunSetup(rawMouseReady ? rawMouse.waitingForGun() : -1);
+                 for (int seat = 0; seat < 2; ++seat)
+                 {
+@@ -4473,7 +4469,6 @@ void PS2Runtime::run()
+                 start[1] = (rawPresses2 & (1u << MOUSE_BUTTON_MIDDLE)) != 0 ||
+                            IsKeyPressed(startBinding == KEY_TWO ? KEY_KP_2 : KEY_TWO);
+                 padOwnsPlayerOne = false;
+-#endif
+             }
+             else
+             {
+@@ -4513,7 +4508,7 @@ void PS2Runtime::run()
+                     drawSight[seat] = aims;
+                 }
+             }
+-            const bool scaledMouseSight = pauseSettings.sight >= vpn3::HighContrastSight ||
++            const bool scaledMouseSight = pauseSettings.sight != vpn3::StandardSight ||
+                 pauseSettings.sightSize[0] != 100 || pauseSettings.sightThickness[0] != 100;
+             const bool mouseOverlay = gpuPresentation && scaledMouseSight && focused && !padOwnsPlayerOne &&
+                 !twoLightGuns && pointer.x >= viewport.x && pointer.y >= viewport.y &&
+diff --git a/ps2xRuntime/src/lib/vpn3_raw_mouse.h b/ps2xRuntime/src/lib/vpn3_raw_mouse.h
+index fa88512..494494a 100644
+--- a/ps2xRuntime/src/lib/vpn3_raw_mouse.h
++++ b/ps2xRuntime/src/lib/vpn3_raw_mouse.h
+@@ -65,6 +65,7 @@ namespace vpn3
+         RawMouse();
+         ~RawMouse();
+         bool attach(void *window);
++        void poll(bool focused);
+         void setTwoGuns(bool enabled);
+         int waitingForGun() const;
+         bool hasPosition(int seat = 0) const;

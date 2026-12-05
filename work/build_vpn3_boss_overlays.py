@@ -7,7 +7,7 @@ import struct
 import subprocess
 import sys
 
-from build_vpn3_tools import build, env, flags, msvc, source, work
+from build_vpn3_tools import env, flags, msvc, recompiler, source, work
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'outputs/vpn3-prototype'))
 from map_vpn3 import make_overlay_elf, write_map, write_recomp_config
@@ -74,7 +74,7 @@ def generate(label, image, base, text_size, data_size, bss_size, owner, ranges, 
     config = boss / f'{label}.toml'
     write_recomp_config(boss, config.name, image_path.name, map_path.name, label)
     with config.with_suffix('.log').open('wb') as log:
-        subprocess.run([str(build / 'ps2xRecomp/ps2_recomp.exe'), str(config)], cwd=boss, env=env,
+        subprocess.run([recompiler, config], cwd=boss, env=env,
                        creationflags=flags, stdin=subprocess.DEVNULL, stdout=log,
                        stderr=subprocess.STDOUT, check=True, timeout=180)
     generated = boss / label

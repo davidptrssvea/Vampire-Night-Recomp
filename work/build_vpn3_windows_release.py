@@ -10,7 +10,7 @@ import subprocess
 import sys
 from urllib.request import urlretrieve
 
-from build_vpn3_tools import build, env, flags, msvc, source, tools, work
+from build_vpn3_tools import build, env, exe, flags, msvc, recompiler, source, tools, windows, work
 
 PACKAGE = Path(__file__).resolve().parents[1]
 SCRIPTS = PACKAGE / "outputs/vpn3-prototype"
@@ -129,9 +129,10 @@ def prepare_tools(graphics_deps, job, logs):
 
 
 def stage(args, job, logs):
+    chd_library = "chdr.dll" if windows else "libchdr.so"
     for script, params in (
         ("stage_vpn3_iop.py", (args.bios, job, *(("--sram", args.sram) if args.sram else ()))),
-        ("stage_vpn3_cd.py", (args.disc, tools / "libchdr-ref-build/chdr.dll", job, "--extract-all")),
+        ("stage_vpn3_cd.py", (args.disc, tools / "libchdr-ref-build" / chd_library, job, "--extract-all")),
         ("map_vpn3.py", ("--dongle", args.dongle, "--work-dir", job)),
     ):
         run([sys.executable, "-B", SCRIPTS / script, *params], logs / f"{Path(script).stem}.log")
@@ -141,8 +142,7 @@ def stage(args, job, logs):
 
 
 def translate(job, scratch, logs, *, copy_corrected=True):
-    analyzer = build / "ps2xAnalyzer/ps2_analyzer.exe"
-    compiler = build / "ps2xRecomp/ps2_recomp.exe"
+    analyzer = build / "ps2xAnalyzer" / f"ps2_analyzer{exe}"
     config = job / "vpn3.toml"
     run([analyzer, job / "VPNGAME-VPN3.elf", config], logs / "analyzer.log", cwd=job)
     settings = config.read_text(encoding="utf-8").replace(
@@ -150,7 +150,7 @@ def translate(job, scratch, logs, *, copy_corrected=True):
         "single_file_output = false\nlow_memory_mode = true\noutput_worker_threads = 1", 1)
     config.write_text(settings, encoding="utf-8")
     for config in ("vpn3", "vpn3-options", "vpn3-title", "vpn3-title-complete"):
-        run([compiler, job / f"{config}.toml"], logs / f"{config}-translate.log", cwd=job)
+        run([recompiler, job / f"{config}.toml"], logs / f"{config}-translate.log", cwd=job)
     generated = job / "output"
     if copy_corrected:
         corrected = scratch / "vu-recompiled/main"

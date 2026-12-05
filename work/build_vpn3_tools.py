@@ -13,13 +13,16 @@ msvc = (Path(compiler).parents[3] if compiler else
         Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207"))
 sdk = Path(r"C:\Program Files (x86)\Windows Kits\10")
 sdk_version = "10.0.26100.0"
-flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+windows = os.name == "nt"
+exe = ".exe" if windows else ""
+recompiler = build / "ps2xRecomp" / f"ps2_recomp{exe}"
+flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if windows else 0
 env = os.environ.copy()
 
 def set_paths(key, paths):
     env[key] = os.pathsep.join(map(str, paths))
 
-if not compiler and not os.environ.get("VPN3_PORTABLE_BUILD"):
+if windows and not compiler and not os.environ.get("VPN3_PORTABLE_BUILD"):
     set_paths("PATH", [msvc / "bin/Hostx64/x64", sdk / "bin" / sdk_version / "x64", env["PATH"]])
     set_paths("INCLUDE", [msvc / "include", *(sdk / "Include" / sdk_version / name
                                              for name in ("ucrt", "shared", "um", "winrt", "cppwinrt"))])

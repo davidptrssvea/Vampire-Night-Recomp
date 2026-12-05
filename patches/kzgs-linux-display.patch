@@ -1,0 +1,36 @@
+diff --git a/ext/kzgs/include/kzgs.h b/ext/kzgs/include/kzgs.h
+index a92a5ab..dfcbbf4 100644
+--- a/ext/kzgs/include/kzgs.h
++++ b/ext/kzgs/include/kzgs.h
+@@ -193,3 +193,5 @@ struct KzgsBurstFrame
+ };
+ void kzgsBurstArm(int count, int presentWidth = 0, int presentHeight = 0);
+ bool kzgsBurstTake(std::vector<KzgsBurstFrame>& out); // true once the armed burst is complete (and moves it out)
++
++void kzgsSetArcadePresentation(int aspectWidth, int crt, int border);
+diff --git a/ext/kzgs/shim/ImGuiShim.cpp b/ext/kzgs/shim/ImGuiShim.cpp
+index 74a15a1..fffc405 100644
+--- a/ext/kzgs/shim/ImGuiShim.cpp
++++ b/ext/kzgs/shim/ImGuiShim.cpp
+@@ -350,7 +350,9 @@ namespace
+ 		ImGui::Combo("Player input", &frame.settings.playerMode,
+ 			"Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0Single Player (Player 2 Off)\0");
+ #else
+-		ImGui::Combo("Player input", &frame.settings.playerMode, "Automatic\0Mouse + Controller\0");
++		int mode = frame.settings.playerMode == vpn3::SinglePlayer ? 2 : frame.settings.playerMode;
++		if (ImGui::Combo("Player input", &mode, "Automatic\0Mouse + Controller\0Single Player (Player 2 Off)\0"))
++			frame.settings.playerMode = mode == 2 ? vpn3::SinglePlayer : mode;
+ #endif
+ 		ImGui::PopItemWidth();
+ 		ImGui::Spacing();
+@@ -742,3 +744,10 @@ const ImFontLoader* ImGuiFreeType::GetFontLoader()
+ {
+ 	return ImFontAtlasGetFontLoaderForStbTruetype();
+ }
++
++void kzgsSetArcadePresentation(int aspectWidth, int crt, int border)
++{
++	vpn3::lightgunAspectWidth().store(aspectWidth, std::memory_order_relaxed);
++	vpn3::arcadeCrtSetting().store(crt, std::memory_order_relaxed);
++	vpn3::lightgunBorderSetting().store(border, std::memory_order_relaxed);
++}

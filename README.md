@@ -1,5 +1,7 @@
 # Vampire Night Recomp
 
+**Linux Preview R2** is available for x86-64 Linux. Download the [Linux prerelease asset](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases/tag/linux-preview-r2) and follow the [Linux installation guide](README-LINUX.md).
+
 An unofficial Windows recompilation of the Namco System 246 arcade version of **Vampire Night**, using the **VPN3 Ver.B Export** build.
 
 [Windows downloads](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases) · [Building from source](BUILDING.md)

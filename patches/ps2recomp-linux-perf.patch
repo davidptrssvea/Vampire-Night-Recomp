@@ -1,0 +1,135 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 395434b..3d2a07d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -554,7 +554,9 @@ namespace
+ 
+         static_assert(PS2_VU1_CODE_SIZE == kKzvuCodeSize && PS2_VU1_DATA_SIZE == kKzvuDataSize);
+         static const bool shareWorkerData = std::getenv("PS2X_VIF1_SHARE_VU_RAM") != nullptr;
+-        if (shareWorkerData && ps2Vif1OnWorkerThread())
++        // In synchronous mode the EE is the sole owner of VU1 RAM.
++        const bool ownsVu1Memory = ps2Vif1OnWorkerThread() || !ps2Vif1Active();
++        if (shareWorkerData && ownsVu1Memory)
+             backend.shareData(memory);
+         const uint64_t generation = memory.getVU1CodeGeneration();
+         if (backend.codeGeneration != generation)
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_worker.cpp b/ps2xRuntime/src/lib/ps2_vif1_worker.cpp
+index 006b1bb..c317beb 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_worker.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_worker.cpp
+@@ -9,7 +9,6 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
+-#include <condition_variable>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <deque>
+@@ -27,6 +26,7 @@ namespace
+     constexpr uint32_t kVif1Channel = 0x10009000u;
+     constexpr uint32_t kGifChannel = 0x1000A000u;
+     constexpr uint32_t kDStat = 0x1000E010u;
++    constexpr uint32_t kStopWorker = 1u << 31;
+ 
+     struct Job
+     {
+@@ -70,12 +70,14 @@ namespace
+         uint32_t mxcsr = 0;
+ 
+         std::mutex mutex; // job queue
+-        std::condition_variable cv;
+         std::deque<Job> queue;
+-        bool stop = false;
+-        std::atomic<uint32_t> pending{0};     // jobs in the queue (written under mutex, read by the spinning worker)
+-        uint64_t enqueued = 0;                // EE thread only (written under mutex)
+-        std::atomic<uint64_t> finished{0};    // worker
++        // Queue depth and shutdown bit share the futex word used by the idle worker.
++        std::atomic<uint32_t> pending{0};
++        // A 32-bit sequence lets atomic::wait use Linux futexes directly.
++        // Equality remains valid across wraparound since only queued jobs can differ.
++        using JobSequence = uint32_t;
++        JobSequence enqueued = 0;                  // EE thread only (written under mutex)
++        std::atomic<JobSequence> finished{0};      // worker
+ 
+         std::mutex doneMutex;
+         std::vector<Completion> done;
+@@ -164,7 +166,7 @@ namespace
+         t_onWorker = true;
+         ThreadNaming::SetCurrentThreadName("VIF1 worker");
+         _mm_setcsr(g.mxcsr);
+-        const int queueSpins = spinBudget("VPN3_TEST_VIF1_QUEUE_SPINS", 256);
++        const int queueSpins = spinBudget("VPN3_TEST_VIF1_QUEUE_SPINS", 768);
+         const uint64_t statsStart = nowNs();
+         uint64_t lastPrint = statsStart;
+         for (;;)
+@@ -174,9 +176,10 @@ namespace
+             // hundreds of times a second), so a job's latency matters: spin briefly for the next job before sleeping.
+             for (int spin = 0; spin < queueSpins && g.pending.load(std::memory_order_acquire) == 0; ++spin)
+                 _mm_pause();
++            if (g.pending.load(std::memory_order_acquire) == 0)
++                g.pending.wait(0, std::memory_order_acquire);
+             {
+-                std::unique_lock<std::mutex> lock(g.mutex);
+-                g.cv.wait(lock, [] { return g.stop || !g.queue.empty(); });
++                std::lock_guard<std::mutex> lock(g.mutex);
+                 if (g.queue.empty())
+                     return; // stop requested and nothing left
+                 job = std::move(g.queue.front());
+@@ -220,7 +223,7 @@ namespace
+                 g.doneCount.fetch_add(1, std::memory_order_release);
+             }
+             g.finished.fetch_add(1, std::memory_order_release);
+-            g.finished.notify_all();
++            g.finished.notify_one();
+             if (completes && g.runtime && !g.completionEventPending.exchange(true, std::memory_order_acq_rel))
+                 g.runtime->postEeEvent(EeEvent{EeEventType::Dmac, kVif1WorkerEventId, 0u});
+         }
+@@ -239,13 +242,15 @@ namespace
+     void enqueue(Job &&job)
+     {
+         ensureStarted();
++        bool wakeWorker;
+         {
+             std::lock_guard<std::mutex> lock(g.mutex);
+             g.queue.push_back(std::move(job));
+             ++g.enqueued;
+-            g.pending.fetch_add(1, std::memory_order_release);
++            wakeWorker = g.pending.fetch_add(1, std::memory_order_release) == 0;
+         }
+-        g.cv.notify_one();
++        if (wakeWorker)
++            g.pending.notify_one();
+     }
+ 
+     // EE thread. Applies finished jobs: what the synchronous processPendingTransfers() did after the data was consumed.
+@@ -440,11 +445,11 @@ void ps2Vif1Barrier(Vif1BarrierReason reason)
+     const size_t ri = static_cast<size_t>(reason);
+     if (g.stats.enabled)
+         g.stats.barriers[ri].fetch_add(1, std::memory_order_relaxed);
+-    const uint64_t target = g.enqueued;
+-    uint64_t finished = g.finished.load(std::memory_order_acquire);
++    const auto target = g.enqueued;
++    auto finished = g.finished.load(std::memory_order_acquire);
+     if (finished != target)
+     {
+-        static const int barrierSpins = spinBudget("VPN3_TEST_VIF1_BARRIER_SPINS", 128);
++        static const int barrierSpins = spinBudget("VPN3_TEST_VIF1_BARRIER_SPINS", 768);
+         const uint64_t t0 = g.stats.enabled ? nowNs() : 0u;
+         for (int spin = 0; spin < barrierSpins && finished != target; ++spin)
+         {
+@@ -636,13 +641,12 @@ void ps2Vif1WorkerShutdown()
+     }
+     {
+         std::lock_guard<std::mutex> lock(g.mutex);
+-        g.stop = true;
++        g.pending.fetch_or(kStopWorker, std::memory_order_release);
+     }
+-    g.cv.notify_all();
++    g.pending.notify_one();
+     if (g.thread.joinable() && std::this_thread::get_id() != g.thread.get_id())
+         g.thread.join();
+     g.started = false;
+-    g.stop = false;
+     g.queue.clear();
+     g.enqueued = 0;
+     g.finished.store(0);

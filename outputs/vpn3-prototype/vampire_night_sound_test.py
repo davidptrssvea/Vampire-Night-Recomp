@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from io import BytesIO
 import math
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -330,7 +331,7 @@ class SoundPreview:
         self.process = subprocess.Popen(
             [sys.executable, "-B", str(Path(__file__).resolve()), str(sound.path), str(sound.offset),
              str(sound.length), str(sound.sample_rate)],
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
@@ -342,12 +343,54 @@ class SoundPreview:
             self.process = None
 
 
+def play_linux_wave(wave_data):
+    import ctypes as c
+
+    class SampleSpec(c.Structure):
+        _fields_ = [("format", c.c_int), ("rate", c.c_uint32), ("channels", c.c_uint8)]
+
+    with wave.open(BytesIO(wave_data), "rb") as reader:
+        # pa_sample_format_t::PA_SAMPLE_S16LE; preview_wave always writes 16-bit LE PCM.
+        spec = SampleSpec(3, reader.getframerate(), reader.getnchannels())
+        pcm = reader.readframes(reader.getnframes())
+    pulse = c.CDLL("libpulse-simple.so.0")
+    pulse.pa_simple_new.argtypes = [c.c_char_p, c.c_char_p, c.c_int, c.c_char_p, c.c_char_p,
+                                   c.POINTER(SampleSpec), c.c_void_p, c.c_void_p, c.POINTER(c.c_int)]
+    pulse.pa_simple_new.restype = c.c_void_p
+    pulse.pa_simple_write.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.POINTER(c.c_int)]
+    pulse.pa_simple_drain.argtypes = [c.c_void_p, c.POINTER(c.c_int)]
+    pulse.pa_simple_free.argtypes = [c.c_void_p]
+    pulse.pa_simple_free.restype = None
+    error = c.c_int()
+    # pa_stream_direction_t::PA_STREAM_PLAYBACK. Follow the user's default sink.
+    stream = pulse.pa_simple_new(None, b"Vampire Night Recomp", 1, None, b"Sound Test", c.byref(spec),
+                                 None, None, c.byref(error))
+    if not stream:
+        raise OSError(f"Could not open the PulseAudio stream (error {error.value}).")
+    try:
+        if pulse.pa_simple_write(stream, pcm, len(pcm), c.byref(error)) < 0 or \
+                pulse.pa_simple_drain(stream, c.byref(error)) < 0:
+            raise OSError(f"PulseAudio playback failed (error {error.value}).")
+    finally:
+        pulse.pa_simple_free(stream)
+
+
 def play_preview_from_command_line():
-    import winsound
 
     path, offset, length, sample_rate = sys.argv[1:]
     sound = Sound("", Path(path), int(offset), int(length), 0.0, int(sample_rate))
-    winsound.PlaySound(preview_wave(sound), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    wave_data = preview_wave(sound)
+    if sys.platform == "win32":
+        import winsound
+
+        winsound.PlaySound(wave_data, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    else:
+        try:
+            play_linux_wave(wave_data)
+        except OSError:
+            if not (aplay := shutil.which("aplay")):
+                raise
+            subprocess.run([aplay, "-q"], input=wave_data, check=True)
 
 
 def sound_test_card(parent, root, close):

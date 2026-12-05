@@ -7,6 +7,7 @@ See [README.md](README.md) for the ready-to-run Windows installer. This page doc
 - An x64 Windows PC with AVX2 and a Direct3D 11 graphics device.
 - Visual Studio 2022 Build Tools with **Desktop development with C++**, the Windows SDK, CMake, Ninja, Git and Python 3 with Tcl/Tk.
 - Your original **VPN3 Ver.B dongle image**, the arcade disc **CHD** and the matching System 246 boot hardware image **r27v1602f.8g**. An Export SRAM image is optional.
+- FFplay on PATH for optional Sound Test playback.
 
 ## Build and play
 
@@ -28,4 +29,4 @@ Open **Start-Vampire-Night.cmd** after the build completes. The launcher include
 
 The patches directory accompanies the pinned versions of [PS2Recomp](https://github.com/ran-j/PS2Recomp/tree/ccc1655f4fe015b1615eb1a5d63e15acf6d69561), [KillzoneRecomp](https://github.com/drakolordx7/KillzoneRecomp/tree/23bcab5777f8192a96552f5013057a2730b80c27) and [PCSX2](https://github.com/PCSX2/pcsx2/tree/646df006a4688063e56c0826e7ea4b8bb0c112c4). The disc importer uses [libchdr](https://github.com/rtissera/libchdr/tree/72db197125ab29f1ef3bec4066884ec0e10851c8). See `licenses` for their license texts.
 
-This is an unofficial fan project. The playable build is generated locally from the required arcade files. Native Linux graphics and the Linux desktop launcher are still experimental.
+This is an unofficial fan project. The playable build is generated locally from the required arcade files. For the native Linux developer preview, see [README-LINUX.md](README-LINUX.md).

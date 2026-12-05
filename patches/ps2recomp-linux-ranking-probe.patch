@@ -1,0 +1,63 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 7932b3b..a2eee7a 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -478,6 +478,7 @@ static constexpr uint16_t VPN3_TRIGGER = 0x0001u;
+ static constexpr uint16_t VPN3_SENSOR = 0x0200u;
+ static constexpr uint16_t VPN3_START = 0x8000u;
+ static thread_local uint64_t s_vpn3SmokeShotStart = 0u;
++static std::atomic<uint64_t> s_vpn3RankingFrame{0};
+ static std::mutex s_vpn3CalibrationMutex;
+ static std::array<vpn3::GunCalibration, 2> s_vpn3Calibration{};
+ static std::array<bool, 2> s_vpn3CalibrationReady{};
+@@ -2459,8 +2460,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+         }
+         if (targetPc == 0x7CBA70u && chapter == 6u && vpn3RouteProbe() && std::getenv("VPN3_TEST_STOP_AT_RANKING"))
+         {
+-            requestStop();
+-            return false;
++            // Let the game finish the leaderboard transition before the
++            // presentation loop captures it and closes on the normal exit path.
++            uint64_t unset = 0;
++            s_vpn3RankingFrame.compare_exchange_strong(unset, m_eeScheduler->currentVSyncTick(),
++                                                      std::memory_order_relaxed);
+         }
+     }
+     if (targetPc == 0x1ADD60u && sourcePc == 0x797618u)
+@@ -3983,6 +3987,7 @@ void PS2Runtime::run()
+         gameThreadFinished.store(true, std::memory_order_release); });
+ 
+     uint64_t tick = 0;
++    bool capturedRanking = false;
+     std::array<uint64_t, 2> startUntil{};
+     std::array<vpn3::MouseTrigger, 2> triggers{};
+     bool cursorHidden = false;
+@@ -4078,6 +4083,28 @@ void PS2Runtime::run()
+ #endif
+         }
+ #endif
++        const uint64_t rankingFrame = s_vpn3RankingFrame.load(std::memory_order_relaxed);
++        if (rankingFrame)
++        {
++            const uint64_t reachedTick = m_memory.gs().vsyncTick.load(std::memory_order_acquire);
++            if (!capturedRanking && reachedTick >= rankingFrame + 480u)
++            {
++                capturedRanking = true;
++#ifdef PS2X_HAVE_KZGS
++                if (gpuPresentation)
++                {
++                    if (const char* directory = std::getenv("VPN3_CAPTURE_DIR"))
++                        captureVpn3Frame(std::filesystem::path(directory) / "ranking.png", resolution->width, resolution->height);
++                }
++#endif
++            }
++            if (reachedTick >= rankingFrame + 1800u)
++            {
++                std::fprintf(stderr, "[VPN3 PROBE] completed leaderboard hold at tick %llu\n",
++                             static_cast<unsigned long long>(reachedTick));
++                break;
++            }
++        }
+         if (stopTick != 0u)
+         {
+             const uint64_t reachedTick = m_memory.gs().vsyncTick.load(std::memory_order_acquire);

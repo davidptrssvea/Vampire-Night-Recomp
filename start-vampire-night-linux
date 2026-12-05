@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Import a local Vampire Night Export dump and run the native Linux build."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+from queue import Empty, SimpleQueue
+import re
+import runpy
+import signal
+import subprocess
+import sys
+from threading import Thread
+
+
+ROOT = Path(__file__).resolve().parent
+PROGRESS_PREFIX = "VPN3 PROGRESS "
+IMPORT_PHASES = {
+    "import": "Importing arcade files",
+    "translate": "Translating the game",
+    "prepare": "Preparing native compiler batches",
+    "finish": "Linking the game module",
+}
+sys.path.insert(0, str(ROOT / "work"))
+sys.path.insert(0, str(ROOT / "outputs/vpn3-prototype"))
+
+from build_vpn3_linux_engine import ENGINE_STAMP
+from discover_dump import find_dump
+
+
+def build(command, **kwargs):
+    status = subprocess.run(command, **kwargs).returncode
+    if status:
+        raise RuntimeError(f"Setup failed with exit status {status}.")
+
+
+def import_game(command, environment, logs):
+    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, bufsize=1) as child:
+        for line in child.stdout:
+            if not line.startswith(PROGRESS_PREFIX):
+                print(line, end="", flush=True)
+                continue
+            progress = json.loads(line[len(PROGRESS_PREFIX):])
+            phase = progress["phase"]
+            if phase in IMPORT_PHASES:
+                print(IMPORT_PHASES[phase] + "…", flush=True)
+            elif phase == "compile":
+                print(f"Compiling game code  {progress['done']}/{progress['batches']} batches", flush=True)
+        if status := child.wait():
+            raise RuntimeError(f"Game import failed with exit status {status}. See {logs}")
+
+
+@contextmanager
+def locked_profile(profile):
+    profile.mkdir(parents=True, exist_ok=True)
+    with (profile / "launcher.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f"This profile is already running. {profile}") from error
+        yield
+
+
+def choose_dump(launcher):
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+
+    window = tk.Tk()
+    window.title("Vampire Night Recomp Setup")
+    launcher["launcher_theme"](window)
+    panel = ttk.Frame(window, padding=18)
+    panel.grid(sticky="nsew")
+    panel.columnconfigure(0, weight=1)
+    launcher["launcher_heading"](panel).grid(row=0, column=0, sticky="w", pady=(0, 14))
+    folder = tk.StringVar()
+    selected = None
+    manual = ttk.Frame(panel)
+    manual.columnconfigure(0, weight=1)
+    fields = {}
+
+    def browse(variable, *, types=None):
+        if types is None:
+            path = filedialog.askdirectory(parent=window, title="Select arcade dump folder", mustexist=True)
+        else:
+            path = filedialog.askopenfilename(parent=window, filetypes=types, title="Select arcade file")
+        if path:
+            variable.set(path)
+
+    def valid_folder():
+        return folder.get() and Path(folder.get()).is_dir()
+
+    def update(*_args):
+        manual_complete = all(value.get() and Path(value.get()).is_file() for value in fields.values())
+        start.state(["!disabled"] if valid_folder() or manual_complete else ["disabled"])
+
+    def finish():
+        nonlocal selected
+        if valid_folder():
+            selected = Path(folder.get()), {}
+        else:
+            selected = None, {kind: Path(value.get()) for kind, value in fields.items()}
+        window.destroy()
+
+    def toggle():
+        if manual.winfo_ismapped():
+            manual.grid_remove()
+            manual_button.configure(text="Show manual file selection")
+        else:
+            manual.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+            manual_button.configure(text="Hide manual file selection")
+
+    ttk.Label(panel, text="Arcade dump folder", style="Heading.TLabel").grid(row=1, column=0, sticky="w")
+    ttk.Entry(panel, textvariable=folder, width=52).grid(row=2, column=0, sticky="ew", pady=(4, 12))
+    ttk.Button(panel, text="Browse…", command=lambda: browse(folder)).grid(row=2, column=1, padx=(8, 0), pady=(4, 12))
+    manual_button = ttk.Button(panel, text="Show manual file selection", command=toggle)
+    manual_button.grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 12))
+    media = (
+        ("dongle", "VPN3 Export Ver.B dongle", "NM00003 VPN3, Ver.B.ps2", "*.ps2 *.bin"),
+        ("disc", "Arcade CD-ROM (CHD v5)", "NM00003 VPN1 CD0 (CD-ROM).chd", "*.chd"),
+        ("bios", "System 246 BIOS", "r27v1602f.8g or r27v1602f.7d", "*.8g *.7d *.bin *.rom"),
+    )
+    for row, (kind, label, example, extensions) in enumerate(media):
+        value = fields[kind] = tk.StringVar()
+        ttk.Label(manual, text=f"{label} · {example}").grid(row=2 * row, column=0, columnspan=2, sticky="w")
+        ttk.Entry(manual, textvariable=value).grid(row=2 * row + 1, column=0, sticky="ew", pady=(4, 9))
+        types = [(label, extensions), ("All files", "*")]
+        ttk.Button(manual, text="Browse…", command=lambda var=value, filters=types: browse(var, types=filters)).grid(
+            row=2 * row + 1, column=1, padx=(8, 0), pady=(4, 9))
+        value.trace_add("write", update)
+    start = ttk.Button(panel, text="Set Up Game", style="Play.TButton", command=finish, state="disabled")
+    start.grid(row=5, column=0, columnspan=2, sticky="e")
+    folder.trace_add("write", update)
+    window.mainloop()
+    return selected
+
+
+def show_setup_progress(launcher, command, profile):
+    import tkinter as tk
+    from tkinter import ttk
+
+    window = tk.Tk()
+    window.title("Vampire Night Recomp Setup")
+    launcher["launcher_theme"](window)
+    panel = ttk.Frame(window, padding=18)
+    panel.grid(sticky="nsew")
+    launcher["launcher_heading"](panel).grid(sticky="w", pady=(0, 14))
+    stage = tk.StringVar(value="Preparing setup…")
+    ttk.Label(panel, textvariable=stage, wraplength="320p").grid(sticky="w", pady=(0, 8))
+    progress = ttk.Progressbar(panel, mode="indeterminate", length="320p")
+    progress.grid(sticky="ew", pady=(0, 10))
+    progress.start()
+    log_path = profile / "setup.log"
+    ttk.Label(panel, text=f"Setup folder · {profile}", style="Muted.TLabel", wraplength="320p").grid(sticky="w")
+    events = SimpleQueue()
+    result = None
+    profile.mkdir(parents=True, exist_ok=True)
+    log = log_path.open("w", encoding="utf-8")
+    try:
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, errors="replace", bufsize=1, start_new_session=True)
+    except OSError:
+        log.close()
+        window.destroy()
+        raise
+
+    def collect():
+        with log, child.stdout:
+            for line in child.stdout:
+                log.write(line)
+                if line.rstrip().endswith("…") or line.startswith("Compiling game code"):
+                    events.put(line.strip())
+        events.put(child.wait())
+
+    def close():
+        if result is None:
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            child.wait()
+        window.destroy()
+
+    def poll():
+        nonlocal result
+        try:
+            while True:
+                event = events.get_nowait()
+                if isinstance(event, int):
+                    result = event
+                    progress.stop()
+                    if result == 0:
+                        stage.set("Setup complete. Your game and settings are ready.")
+                        progress.configure(mode="determinate", maximum=1, value=1)
+                        button.configure(text="Open Settings")
+                    else:
+                        stage.set(f"Setup ended with status {result}. Open {log_path} for details.")
+                        button.configure(text="Close")
+                    return
+                stage.set(event)
+                if batches := re.fullmatch(r"Compiling game code\s+(\d+)/(\d+) batches", event):
+                    progress.stop()
+                    progress.configure(mode="determinate", maximum=int(batches[2]), value=int(batches[1]))
+                elif str(progress.cget("mode")) == "determinate":
+                    progress.configure(mode="indeterminate")
+                    progress.start()
+        except Empty:
+            window.after(100, poll)
+
+    button = ttk.Button(panel, text="Cancel Setup", command=close)
+    button.grid(sticky="e", pady=(12, 0))
+    window.protocol("WM_DELETE_WINDOW", close)
+    worker = Thread(target=collect)
+    worker.start()
+    window.after(100, poll)
+    window.mainloop()
+    worker.join()
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    media = parser.add_argument_group("first-run game files")
+    media.add_argument("--dump-folder", type=Path, help="Find all three game files in this folder")
+    media.add_argument("--dongle", type=Path, help="VPN3 Ver.B dongle image (.ps2 or .bin)")
+    media.add_argument("--disc", type=Path, help="NM00003 arcade CD-ROM (.chd)")
+    media.add_argument("--bios", type=Path, help="System 246 BIOS (.8g, .7d, .bin or .rom)")
+    parser.add_argument("--profile", type=Path, help="Use this folder for the build and saved data")
+    parser.add_argument("--setup-only", action="store_true", help="Import the game and exit")
+    startup = parser.add_mutually_exclusive_group()
+    startup.add_argument("--settings", action="store_true", help="Open the graphical settings launcher")
+    startup.add_argument("--direct-play", action="store_true", help="Play using the saved settings")
+    startup.add_argument("--chapter", type=int, choices=range(1, 7), help="Start Chapter Practice")
+    parser.add_argument("--practice-entry", choices=("start", "boss", "route-a", "route-b"))
+    parser.add_argument("--free-play", action="store_true", help="Start without credits")
+    parser.add_argument("--renderer", choices=("software", "opengl"), default="opengl",
+                        help="Use OpenGL (default) or the original-resolution software renderer")
+    parser.add_argument("--vu1", choices=("microvu", "interpreter"), default="microvu",
+                        help="Use the native VU1 recompiler or the interpreter")
+    parser.add_argument("--jobs", type=int, choices=range(1, 7), default=3, help="Concurrent compiler jobs")
+    args = parser.parse_args()
+    if args.practice_entry and not args.chapter:
+        parser.error("--practice-entry requires --chapter.")
+    if args.settings and args.renderer == "software":
+        parser.error("The graphical settings launcher requires OpenGL.")
+    if args.setup_only and (args.settings or args.direct_play or args.chapter):
+        parser.error("--setup-only cannot be combined with a startup mode.")
+    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+    profile = (args.profile or Path(data) / "vampire-night-recomp").resolve()
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        parser.error("This build requires x86-64 Linux with AVX2.")
+    if "avx2" not in Path("/proc/cpuinfo").read_text().split():
+        parser.error("This build requires a CPU with AVX2.")
+    if not args.setup_only and not os.environ.get("DISPLAY"):
+        parser.error("Connect to an X11 or XWayland display, or use --setup-only.")
+    files = ("dongle", "disc", "bios")
+    manual = {kind: path for kind in files if (path := getattr(args, kind))}
+    if args.dump_folder and manual:
+        parser.error("Choose either --dump-folder or all three manual options.")
+    if manual and len(manual) != len(files):
+        parser.error("Pass --dongle, --disc and --bios together.")
+
+    # Keep the older preview's engine separate. It was patched against different sources.
+    tools = profile / ENGINE_STAMP
+    engine = tools / "ps2recomp-vpn3-build/vpn3-host"
+    engine_stamp = tools / ENGINE_STAMP
+    opengl = args.renderer == "opengl"
+    chd = tools / "libchdr-ref-build/libchdr.so"
+    game = profile / "vpn3-prototype-run"
+    run_dir = game / "hidden-upstream-smoke"
+    elf = game / "VPNGAME-VPN3.elf"
+    daemon = game / "arcade-boot/DAEMON.IRX"
+    settings_path = profile / "settings.json"
+    pause_path = profile / "pause-settings.ini"
+    sram_path = profile / "arcade-sram.bin"
+    practice_path = profile / "practice-records.tsv"
+    ready = profile / "import-complete"
+    launcher = None
+    dump_folder = args.dump_folder
+    if args.settings and not (ready.is_file() and (run_dir / "vpn3-guest.so").is_file()):
+        launcher = runpy.run_path(str(ROOT / "outputs/Starta-Vampire-Night-snabbare.pyw"))
+        selection = (dump_folder, manual) if dump_folder or manual else choose_dump(launcher)
+        if selection is None:
+            return 0
+        selected_folder, selected_files = selection
+        media_args = (["--dump-folder", selected_folder] if selected_folder else
+                      [value for kind, path in selected_files.items() for value in (f"--{kind}", path)])
+        status = show_setup_progress(launcher, [sys.executable, "-B", __file__, "--setup-only", "--profile", profile,
+                                               "--jobs", str(args.jobs), *media_args], profile)
+        if status != 0:
+            return status or 0
+        dump_folder, manual = None, {}
+    with locked_profile(profile):
+        if not (ready.is_file() and (run_dir / "vpn3-guest.so").is_file()) and not (manual or dump_folder):
+            parser.error("Select your --dump-folder, or pass --dongle, --disc and --bios.")
+        has_opengl = engine_stamp.is_file() and engine_stamp.read_text(encoding="utf-8").strip() == "opengl"
+        if not engine.is_file() or not chd.is_file() or not engine_stamp.is_file() or (opengl and not has_opengl):
+            print("Building the native Linux engine…", flush=True)
+            build([sys.executable, "-B", ROOT / "work/build_vpn3_linux_engine.py",
+                   "--toolchain", tools, "--jobs", str(args.jobs), *(("--opengl",) if opengl else ())])
+        if dump_folder or manual:
+            selected = find_dump(dump_folder, chd) if dump_folder else manual
+            missing = [kind for kind in files if kind not in selected or not selected[kind].is_file()]
+            if missing:
+                raise ValueError(f"Missing arcade files. {', '.join(missing)}.")
+            for kind in files:
+                print(f"{kind.capitalize()}  {selected[kind].resolve()}", flush=True)
+            ready.unlink(missing_ok=True)
+            environment = os.environ | {"VPN3_BUILD_WORKSPACE": str(profile), "VPN3_BUILD_TOOLCHAIN": str(tools)}
+            import_game(
+                [sys.executable, "-B", ROOT / "work/build_vpn3_portable_guest.py", "--jobs", str(args.jobs),
+                 *(argument for kind in files for argument in (f"--{kind}", selected[kind].resolve()))],
+                environment, profile / "setup-logs",
+            )
+            ready.touch()
+        if args.setup_only:
+            print(f"Setup complete. {profile}")
+            return 0
+
+        launcher = launcher or runpy.run_path(str(ROOT / "outputs/Starta-Vampire-Night-snabbare.pyw"))
+        settings = launcher["load_settings"](settings_path, pause_path)
+        launch_practice = args.chapter is not None
+        if args.chapter:
+            settings["practice_chapter"] = args.chapter
+            settings["practice_entry"] = args.practice_entry or "start"
+            if settings["practice_entry"] not in dict(launcher["practice_entries"](args.chapter)):
+                parser.error("This practice entry is unavailable for the selected chapter.")
+        if args.settings:
+            settings = launcher["choose_settings"](
+                settings, arcade_sram_path=sram_path, arcade_sram_seed_path=game / "arcade-boot/SRAM.bin",
+                practice_records_path=practice_path, sound_data_path=game / "FS", settings_path=settings_path,
+            )
+            if settings is None:
+                return 0
+            launch_practice = settings.pop("launch_practice")
+            launcher["save_settings_file"](settings_path, settings)
+            pause_path.unlink(missing_ok=True)
+        if args.free_play:
+            settings["free_play"] = True
+        if not opengl:
+            settings["resolution"] = "original"
+        environment = os.environ | {
+            "VPN3_PLAY": "1", "VPN3_IOPRP_PROBE": "1", "VPN3_DAEMON_IRX": str(daemon),
+            "VPN3_IDLE_VBLANK": "1", "PS2X_IOP_THREAD": "1", "PS2X_GS_ASYNC": "1",
+            "VPN3_PAUSE_SETTINGS": str(pause_path), "VPN3_SCREENSHOT_DIR": str(profile / "screenshots"),
+        }
+        if launch_practice:
+            environment["VPN3_PRACTICE_RECORDS"] = str(practice_path)
+        else:
+            environment["VPN3_ARCADE_SRAM"] = str(sram_path)
+        if args.direct_play and settings["direct_fullscreen"]:
+            environment["VPN3_START_FULLSCREEN"] = "1"
+        if args.vu1 == "microvu":
+            environment.update(PS2X_VU1_KZVU="1", PS2X_VU1_XGKICK_TIMING="1")
+        else:
+            environment.pop("PS2X_VU1_KZVU", None)
+        if opengl:
+            cache = profile / "opengl-cache"
+            cache.mkdir(exist_ok=True)
+            environment.update(
+                PS2X_KZGS="1", VPN3_REQUIRE_HARDWARE_GS="1",
+                PS2X_KZGS_RESOURCES=str(tools / "pcsx2/bin/resources"),
+                PS2X_KZGS_CACHE=str(cache),
+                PS2X_VIF1_THREAD="1", PS2X_VIF1_SHARE_VU_RAM="1",
+            )
+            pipeline_list = ROOT / "outputs/vpn3-prototype/portable/linux/vpn3-ogl-pipelines.txt"
+            environment.setdefault("VPN3_GL_PIPELINE_LIST", str(pipeline_list))
+            environment.setdefault("VPN3_GL_HIRES_PIPELINE_LIST",
+                                   str(pipeline_list.with_name("vpn3-ogl-hires-pipelines.txt")))
+        else:
+            environment.pop("PS2X_KZGS", None)
+            environment.pop("VPN3_REQUIRE_HARDWARE_GS", None)
+        log_path = profile / "game.log"
+        status = launcher["run_game"]([engine, elf], run_dir, environment, settings, launch_practice,
+                                      settings_path, pause_path, wait_for_exit=True, log_path=log_path)
+        if status:
+            print(f"The game stopped with exit status {status}. See {log_path}", file=sys.stderr)
+        return status
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ModuleNotFoundError as error:
+        if error.name not in ("tkinter", "_tkinter"):
+            raise
+        sys.exit("Install your distribution's Python Tk package to open Settings.")
+    except (OSError, ValueError, RuntimeError) as error:
+        sys.exit(str(error))
