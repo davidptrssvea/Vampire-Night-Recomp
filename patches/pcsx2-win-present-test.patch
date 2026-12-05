@@ -1,0 +1,63 @@
+diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
+--- a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
++++ b/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
+@@ -20,6 +20,7 @@
+ #include "IconsFontAwesome.h"
+ 
+ #include <bit>
++#include <cstdlib>
+ #include <fstream>
+ #include <sstream>
+ #include <VersionHelpers.h>
+@@ -901,7 +902,8 @@
+ 
+ 	if (FAILED(hr) && m_using_flip_model_swap_chain)
+ 	{
+-		Console.Warning("D3D11: Failed to create a flip-discard swap chain, trying discard.");
++		Console.Warning("D3D11: Flip-discard CreateSwapChainForHwnd failed (0x%08X), trying discard.",
++			static_cast<unsigned>(hr));
+ 		swap_chain_desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+ 		swap_chain_desc.Flags = 0;
+ 		m_using_flip_model_swap_chain = false;
+@@ -938,7 +940,18 @@
+ 
+ 	// Render a frame as soon as possible to clear out whatever was previously being displayed.
+ 	m_ctx->ClearRenderTargetView(m_swap_chain_rtv.get(), s_present_clear_color.data());
+-	m_swap_chain->Present(0, m_using_allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
++	const HRESULT initial_present = m_swap_chain->Present(0, m_using_allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
++	if (std::getenv("KZGS_WINDOWS_PRESENT_TARGET"))
++	{
++		const HDC dc = GetDC(window_hwnd);
++		const int pixel_format = dc ? GetPixelFormat(dc) : 0;
++		if (dc)
++			ReleaseDC(window_hwnd, dc);
++		Console.WriteLn("[Display Test] swap chain=%s, size=%ux%u, pixel format=%d, visible=%d, initial Present=0x%08X",
++			m_using_flip_model_swap_chain ? "flip-discard" : "discard",
++			swap_chain_desc.Width, swap_chain_desc.Height, pixel_format,
++			IsWindowVisible(window_hwnd) != FALSE, static_cast<unsigned>(initial_present));
++	}
+ 	return true;
+ }
+ 
+@@ -1180,7 +1193,20 @@
+ 
+ 	const UINT sync_interval = static_cast<UINT>(m_vsync_mode == GSVSyncMode::FIFO);
+ 	const UINT flags = (m_vsync_mode == GSVSyncMode::Disabled && m_using_allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+-	m_swap_chain->Present(sync_interval, flags);
++	const HRESULT status = m_swap_chain->Present(sync_interval, flags);
++	static thread_local const bool display_test = std::getenv("KZGS_WINDOWS_PRESENT_TARGET") != nullptr;
++	static thread_local HRESULT previous_status = E_UNEXPECTED;
++	static thread_local unsigned reports = 0;
++	if (display_test && status != previous_status && reports < 8)
++	{
++		previous_status = status;
++		++reports;
++		Console.WriteLn("[Display Test] frame Present=0x%08X, sync=%u, flags=0x%X",
++			static_cast<unsigned>(status), sync_interval, flags);
++		if (FAILED(status))
++			Console.Error("[Display Test] D3D11 device status=0x%08X",
++				static_cast<unsigned>(m_dev->GetDeviceRemovedReason()));
++	}
+ 
+ 	if (m_gpu_timing_enabled)
+ 		KickTimestampQuery();
