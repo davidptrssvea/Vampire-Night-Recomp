@@ -90,7 +90,7 @@ index 9dcc55b..7a2745f 100644
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index b080814..b24e0ea 100644
+index b080814..38d709f 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 @@ -2,6 +2,8 @@
@@ -102,7 +102,7 @@ index b080814..b24e0ea 100644
  #include <cstring>
  #include <immintrin.h>
  
-@@ -409,6 +411,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -409,11 +411,48 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          data = joined.data();
          sizeBytes = static_cast<uint32_t>(joined.size());
      }
@@ -110,7 +110,90 @@ index b080814..b24e0ea 100644
      uint32_t pos = 0;
      const auto deferCommand = [&](uint32_t offset)
      {
-@@ -947,9 +950,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         m_vif1PendingCommandBytes.assign(data + offset, data + sizeBytes);
+     };
++    const auto advanceVu1Buffers = [&]()
++    {
++        vif1_regs.top = vif1_regs.tops & 0x3FFu;
++        vif1_regs.itop = vif1_regs.itops & 0x3FFu;
++        const bool dbf = (vif1_regs.stat & (1u << 7)) != 0u;
++        vif1_regs.tops = (vif1_regs.base + (dbf ? 0u : vif1_regs.ofst)) & 0x3FFu;
++        vif1_regs.stat ^= (1u << 7);
++    };
++    const auto nextMeshBatch = [&](uint32_t offset)
++    {
++        const auto word = [&](uint32_t address)
++        {
++            uint32_t value;
++            std::memcpy(&value, data + address, sizeof(value));
++            return value;
++        };
++        // Vampire Night begins each of these batches with a new header and
++        // vertex data, immediately after the previous batch's MSCAL.
++        for (uint32_t i = offset; i + 44u <= sizeBytes; i += 4u)
++        {
++            if (word(i) != 0x01000404u)
++                continue;
++            uint32_t call = i + 4u;
++            while (call < i + 32u && call + 40u <= sizeBytes && word(call) == 0u)
++                call += 4u;
++            if (call + 40u > sizeBytes || word(call) != 0x14000004u)
++                continue;
++            const uint32_t header = call + 4u;
++            const uint32_t vertices = word(header + 4u);
++            if (word(header) == 0x60048000u && vertices != 0u && vertices <= 0xFFu &&
++                word(header + 20u) == 0x01000105u && word(header + 24u) == 0x20000000u &&
++                word(header + 28u) == 0x40404040u && word(header + 32u) == (0x78008004u | (vertices << 16u)))
++                return header;
++        }
++        return sizeBytes;
++    };
+     const auto submitImageContinuation = [&](const uint8_t *payload, uint32_t availableQwc, bool directHl)
+     {
+         const uint32_t qwc = std::min(m_vif1PendingPath2ImageQwc, availableQwc);
+@@ -522,17 +561,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         {
+             uint32_t startPC = (uint32_t)imm * 8u;
+ 
+-            const uint32_t runTop = vif1_regs.tops & 0x3FFu;
+-            const uint32_t runItop = vif1_regs.itops & 0x3FFu;
+-            vif1_regs.top = runTop;
+-            vif1_regs.itop = runItop;
+-
+-            const bool dbf = (vif1_regs.stat & (1u << 7)) != 0u;
+-            if (dbf)
+-                vif1_regs.tops = vif1_regs.base & 0x3FFu;
+-            else
+-                vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
+-            vif1_regs.stat ^= (1u << 7); // toggle DBF
++            advanceVu1Buffers();
++            const uint32_t runTop = vif1_regs.top;
++            const uint32_t runItop = vif1_regs.itop;
+ 
+             if (!ps2Vif1Mscal(startPC, runTop, runItop) && m_vu1MscalCallback)
+                 m_vu1MscalCallback(startPC, runTop, runItop);
+@@ -540,17 +571,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         }
+         else if (opcode == VIF_MSCNT)
+         {
+-            const uint32_t runTop = vif1_regs.tops & 0x3FFu;
+-            const uint32_t runItop = vif1_regs.itops & 0x3FFu;
+-            vif1_regs.top = runTop;
+-            vif1_regs.itop = runItop;
+-
+-            const bool dbf = (vif1_regs.stat & (1u << 7)) != 0u;
+-            if (dbf)
+-                vif1_regs.tops = vif1_regs.base & 0x3FFu;
+-            else
+-                vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
+-            vif1_regs.stat ^= (1u << 7); // toggle DBF
++            advanceVu1Buffers();
++            const uint32_t runTop = vif1_regs.top;
++            const uint32_t runItop = vif1_regs.itop;
+ 
+             if (!ps2Vif1Mscnt(runTop, runItop) && m_vu1MscntCallback)
+                 m_vu1MscntCallback(runTop, runItop);
+@@ -947,9 +970,23 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
              pos += totalBytes;
              continue;
          }
@@ -118,15 +201,21 @@ index b080814..b24e0ea 100644
 +        else if (vpn3Arcade)
          {
 -            continue;
-+            // Bytes following an invalid command may still be part of a damaged payload.
++            // Payload bytes after the error cannot be interpreted as VIF commands.
++            const uint32_t resume = nextMeshBatch(pos);
 +            static thread_local unsigned reports = 0;
 +            if (reports < 12)
 +            {
 +                ++reports;
-+                std::fprintf(stderr, "[VIF1] rejected unknown command %08x at %04x/%04x\n",
-+                             cmd, commandOffset, sizeBytes);
++                std::fprintf(stderr, "[VIF1] dropped damaged batch at %04x/%04x (code %08x, resume %04x)\n",
++                             commandOffset, sizeBytes, cmd, resume);
 +            }
-+            return;
++            if (resume == sizeBytes)
++                return;
++
++            vif1_regs.cycle = 0x0404u;
++            advanceVu1Buffers(); // Account for the rejected batch's MSCAL without executing it.
++            pos = resume;
          }
      }
  }
