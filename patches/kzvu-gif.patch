@@ -1,0 +1,71 @@
+diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
+--- a/ext/kzvu/shim/KzvuShims.cpp
++++ b/ext/kzvu/shim/KzvuShims.cpp
+@@ -182,6 +182,7 @@
+ // ---- GIF PATH1 (XGKICK) -------------------------------------------------------------------------------------------------
+ static kzvu::XgkickFn s_xgkick_fn = nullptr;
+ static void* s_xgkick_user = nullptr;
++static size_t s_gif_scan_pos = 0;    // complete tags already scanned in the buffered packet
+ static std::vector<u8> s_gif_buf;   // bytes of the packet being collected
+ static u32 s_gif_start_qw = 0;      // VU1 data address (qwords) the collected packet started at
+ static u64 s_gif_packets = 0;
+@@ -201,6 +202,7 @@
+ void kzvu::GifReset()
+ {
+ 	s_gif_buf.clear();
++	s_gif_scan_pos = 0;
+ }
+ 
+ u64 kzvu::GifPacketCount()
+@@ -277,7 +279,7 @@
+ // Emits every complete packet (tags up to and including the one with EOP) at the front of the buffer.
+ static void GifEmitComplete()
+ {
+-	size_t pos = 0;
++	size_t pos = s_gif_scan_pos;
+ 	size_t packet_start = 0;
+ 	while (pos + 16 <= s_gif_buf.size())
+ 	{
+@@ -297,6 +299,7 @@
+ 		s_gif_buf.erase(s_gif_buf.begin(), s_gif_buf.begin() + packet_start);
+ 		s_gif_start_qw = (s_gif_start_qw + static_cast<u32>(packet_start / 16)) & 0x3ff;
+ 	}
++	s_gif_scan_pos = pos - packet_start;
+ }
+ 
+ void KzvuGifPath::CopyGSPacketData(u8* pMem, u32 size, bool aligned)
+@@ -359,6 +362,7 @@
+ 		}
+ 		if (packet_start < size)
+ 			GifAppend(pMem + packet_start, size - packet_start);
++		s_gif_scan_pos = pos - packet_start;
+ 		return size;
+ 	}
+ 	GifAppend(pMem, size);
+@@ -375,9 +379,12 @@
+ 	{
+ 		Gif_Tag gifTag(&pMem[offset & memMask]);
+ 		incTag(offset, curSize, 16 + gifTag.len); // Tag + Data length
+-		if (pathIdx == GIF_PATH_1 && curSize >= 0x4000)
++		// Timed XGKICK can size one tag at a time. Include the unfinished
++		// packet already delivered to the shim in the same VU memory limit.
++		if (pathIdx == GIF_PATH_1 && s_gif_buf.size() + curSize >= VU1_MEMSIZE)
+ 		{
+ 			DevCon.Warning("Gif Unit - GS packet size exceeded VU memory size!");
++			kzvu::GifReset();
+ 			return 0;
+ 		}
+ 		if (curSize >= size)
+diff --git a/ext/kzvu/src/kzvu.cpp b/ext/kzvu/src/kzvu.cpp
+--- a/ext/kzvu/src/kzvu.cpp
++++ b/ext/kzvu/src/kzvu.cpp
+@@ -311,6 +311,9 @@
+ 		if (VU0.VI[REG_VPU_STAT].UL & 0x100)
+ 		{
+ 			Console.Warning("kzvu: force-stopping VU1, it ran for too long");
++			// The abandoned program can leave a partial PATH1 packet behind.
++			VU1.xgkickenable = false;
++			kzvu::GifReset();
+ 			VU0.VI[REG_VPU_STAT].UL &= ~0x100;
+ 		}
+ 	}

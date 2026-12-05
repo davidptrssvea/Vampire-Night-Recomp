@@ -45,7 +45,7 @@ def configure(source_dir, build_dir, target, *options):
     run(["cmake", "--build", build_dir, "--parallel", "1", "--target", *target], build_dir / "build.log")
 
 
-def checkout(path, repo, commit, patch=None):
+def checkout(path, repo, commit, *patches):
     def git(*args):
         return subprocess.run(["git", "-c", "core.longpaths=true", "-C", path, *args], env=env,
                               creationflags=flags, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -62,8 +62,9 @@ def checkout(path, repo, commit, patch=None):
         current = git("rev-parse", "HEAD")
     if not current.stdout.strip().startswith(commit):
         raise ValueError(f"{path} must be checked out at {commit}")
-    if patch and git("apply", "--reverse", "--check", patch).returncode:
-        run(["git", "apply", patch], path.parent / f"{path.name}-patch.log", cwd=path)
+    for patch in patches:
+        if git("apply", "--reverse", "--check", patch).returncode:
+            run(["git", "apply", patch], path.parent / f"{path.name}-{patch.stem}.log", cwd=path)
 
 
 def graphics_dependencies(graphics_deps, destination):
@@ -101,13 +102,13 @@ def prepare_tools(graphics_deps, job, logs):
     destination = deps / "kzgs-deps/deps"
     graphics_dependencies(graphics_deps, destination)
     patch_dir = PACKAGE / "patches"
-    for path, repo, commit, patch in (
+    for path, repo, commit, *patches in (
         (source, "ran-j/PS2Recomp", PS2RECOMP, "ps2recomp.patch"),
-        (deps / "killzone-recomp-ref", "drakolordx7/KillzoneRecomp", KILLZONE, "kzgs.patch"),
+        (deps / "killzone-recomp-ref", "drakolordx7/KillzoneRecomp", KILLZONE, "kzgs.patch", "kzvu-gif.patch"),
         (deps / PCSX2_DIR, "PCSX2/pcsx2", PCSX2, "pcsx2.patch"),
-        (tools / "libchdr-ref", "rtissera/libchdr", LIBCHDR, None),
+        (tools / "libchdr-ref", "rtissera/libchdr", LIBCHDR),
     ):
-        checkout(path, f"https://github.com/{repo}.git", commit, patch_dir / patch if patch else None)
+        checkout(path, f"https://github.com/{repo}.git", commit, *(patch_dir / patch for patch in patches))
     scripts = Path(__file__).resolve().parent
     run([sys.executable, "-B", scripts / "build_vpn3_boss_practice.py", "--events", job / "mc0/EVTBL",
          "--trace", scripts / "vpn3-boss-event-index.csv", "--out",

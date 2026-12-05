@@ -101,6 +101,7 @@ def main():
         for name, make_patch in (
             ("ps2recomp.patch", lambda: git_patch(UPSTREAM, ".")),
             ("kzgs.patch", lambda: git_patch(KILLZONE, "ext/kzgs")),
+            ("kzvu-gif.patch", lambda: git_patch(KILLZONE, "ext/kzvu")),
             ("pcsx2.patch", pcsx2_patch),
         ):
             saved_patch = ROOT / "patches" / name
