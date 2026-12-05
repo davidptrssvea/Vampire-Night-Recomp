@@ -1,0 +1,164 @@
+diff --git a/ext/kzgs/src/kzgs.cpp b/ext/kzgs/src/kzgs.cpp
+--- a/ext/kzgs/src/kzgs.cpp
++++ b/ext/kzgs/src/kzgs.cpp
+@@ -16,6 +16,7 @@
+ #include "common/RedtapeWindows.h"
+ #include "common/StringUtil.h"
+ 
++#include <algorithm>
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+@@ -29,9 +30,56 @@
+ #include <mutex>
+ #include <string>
+ #include <thread>
++#include <utility>
+ 
+ namespace
+ {
++
++	// Give DXGI a child HWND that carries no OpenGL pixel format. The GLFW
++	// parent keeps its focus, keyboard, mouse and Raw Input handling.
++	static HWND s_render_child = nullptr;
++
++	static LRESULT CALLBACK RenderChildProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
++	{
++		switch (message)
++		{
++			case WM_NCHITTEST:
++				return HTTRANSPARENT;
++			case WM_ERASEBKGND:
++				return 1;
++			default:
++				return DefWindowProcW(window, message, wparam, lparam);
++		}
++	}
++
++	static HWND CreateRenderChild(HWND parent)
++	{
++		static const wchar_t* class_name = L"VPN3_D3D11_Presentation";
++		const HINSTANCE instance = GetModuleHandleW(nullptr);
++		WNDCLASSW cls{};
++		cls.lpfnWndProc = RenderChildProc;
++		cls.hInstance = instance;
++		cls.lpszClassName = class_name;
++		if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
++			return nullptr;
++
++		RECT size{};
++		if (!GetClientRect(parent, &size))
++			return nullptr;
++		return CreateWindowExW(WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE,
++			class_name, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
++			0, 0, std::max<LONG>(size.right, 1), std::max<LONG>(size.bottom, 1),
++			parent, nullptr, instance, nullptr);
++	}
++
++	static void CloseRenderChild()
++	{
++		if (s_render_child)
++		{
++			DestroyWindow(s_render_child);
++			s_render_child = nullptr;
++		}
++	}
+ 	// ---------------------------------------------------------------------------------------------------------------
+ 	// Ring buffer: single consumer (GS thread), producers serialized by s_produce_lock.
+ 	// Positions are monotonically increasing byte counters; the slot is pos % RING_SIZE.
+@@ -461,6 +509,7 @@
+ 			*req->width = *req->height = 0;
+ 		}
+ 	}
++
+ 
+ 	// kzgsBurstArm: frames captured on the GS thread right after each vsync merge.
+ 	static std::atomic<int> s_burst_left{0};
+@@ -834,16 +883,46 @@
+ 
+ 	s_caller_regs = privRegs;
+ 	std::memcpy(s_gs_regs, privRegs, sizeof(s_gs_regs));
+-	kzgs::SetRenderWindow(hwnd);
+-
+-	OpenResult result;
+-	s_gs_thread = std::thread(GSThreadMain, cfg, &result);
+-	result.sync.Wait();
+-	if (!result.ok)
+-	{
++	const char* present_target = std::getenv("KZGS_WINDOWS_PRESENT_TARGET");
++	if (hwnd && (!present_target || std::strcmp(present_target, "original") != 0))
++	{
++		s_render_child = CreateRenderChild(static_cast<HWND>(hwnd));
++		if (!s_render_child)
++			std::fprintf(stderr, "[GS] Could not create isolated window (Win32 %lu). Using the original window.\n",
++				GetLastError());
++	}
++
++	s_vsync_seq = 0;
++	std::string failure;
++	const auto open_on = [&](void* target)
++	{
++		kzgs::SetRenderWindow(target);
++		OpenResult result;
++		s_gs_thread = std::thread(GSThreadMain, cfg, &result);
++		result.sync.Wait();
++		if (result.ok)
++			return true;
++
+ 		s_gs_thread.join();
++		failure = std::move(result.error);
++		return false;
++	};
++
++	std::fprintf(stderr, "[GS] D3D11 target: %s\n",
++		s_render_child ? "isolated child window" : hwnd ? "original window" : "offscreen");
++	bool opened = open_on(s_render_child ? s_render_child : hwnd);
++	if (!opened && s_render_child)
++	{
++		std::fprintf(stderr, "[GS] Isolated window initialization failed (%s). Retrying with the original window.\n",
++			failure.c_str());
++		CloseRenderChild();
++		opened = open_on(hwnd);
++	}
++	if (!opened)
++	{
++		kzgs::SetRenderWindow(nullptr);
+ 		if (err)
+-			*err = result.error;
++			*err = std::move(failure);
+ 		return false;
+ 	}
+ 
+@@ -857,6 +936,8 @@
+ 		return;
+ 	Push(Cmd::Quit);
+ 	s_gs_thread.join();
++	CloseRenderChild();
++	kzgs::SetRenderWindow(nullptr);
+ 	if (s_present_log_path)
+ 	{
+ 		if (FILE* f = std::fopen(s_present_log_path, "w"))
+@@ -980,8 +1061,21 @@
+ 
+ void kzgsResize(int width, int height)
+ {
+-	if (s_open.load(std::memory_order_relaxed) && width > 0 && height > 0)
+-		Push(Cmd::Resize, static_cast<u32>(width), static_cast<u32>(height));
++	if (!s_open.load(std::memory_order_relaxed) || width <= 0 || height <= 0)
++		return;
++	if (s_render_child)
++	{
++		RECT size{};
++		if (GetClientRect(GetParent(s_render_child), &size) && size.right > 0 && size.bottom > 0)
++			SetWindowPos(s_render_child, nullptr, 0, 0, size.right, size.bottom,
++				SWP_NOACTIVATE | SWP_NOZORDER);
++		if (GetClientRect(s_render_child, &size) && size.right > 0 && size.bottom > 0)
++		{
++			width = size.right;
++			height = size.bottom;
++		}
++	}
++	Push(Cmd::Resize, static_cast<u32>(width), static_cast<u32>(height));
+ }
+ 
+ void kzgsUpdateConfig(const KzgsConfig& cfg)

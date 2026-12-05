@@ -1,0 +1,41 @@
+diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
+--- a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
++++ b/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
+@@ -901,7 +901,8 @@
+ 
+ 	if (FAILED(hr) && m_using_flip_model_swap_chain)
+ 	{
+-		Console.Warning("D3D11: Failed to create a flip-discard swap chain, trying discard.");
++		Console.Warning("D3D11: Flip-discard CreateSwapChainForHwnd failed (0x%08X), trying discard.",
++			static_cast<unsigned>(hr));
+ 		swap_chain_desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+ 		swap_chain_desc.Flags = 0;
+ 		m_using_flip_model_swap_chain = false;
+@@ -938,7 +939,10 @@
+ 
+ 	// Render a frame as soon as possible to clear out whatever was previously being displayed.
+ 	m_ctx->ClearRenderTargetView(m_swap_chain_rtv.get(), s_present_clear_color.data());
+-	m_swap_chain->Present(0, m_using_allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
++	const HRESULT initial_present = m_swap_chain->Present(0, m_using_allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
++	Console.WriteLn("D3D11: Using %s swap chain (%ux%u). Initial Present=0x%08X",
++		m_using_flip_model_swap_chain ? "flip-discard" : "discard",
++		swap_chain_desc.Width, swap_chain_desc.Height, static_cast<unsigned>(initial_present));
+ 	return true;
+ }
+ 
+@@ -1180,7 +1184,14 @@
+ 
+ 	const UINT sync_interval = static_cast<UINT>(m_vsync_mode == GSVSyncMode::FIFO);
+ 	const UINT flags = (m_vsync_mode == GSVSyncMode::Disabled && m_using_allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+-	m_swap_chain->Present(sync_interval, flags);
++	const HRESULT status = m_swap_chain->Present(sync_interval, flags);
++	static thread_local unsigned reports = 0;
++	if (FAILED(status) && reports < 4)
++	{
++		++reports;
++		Console.Error("D3D11: Present failed (0x%08X), device status=0x%08X",
++			static_cast<unsigned>(status), static_cast<unsigned>(m_dev->GetDeviceRemovedReason()));
++	}
+ 
+ 	if (m_gpu_timing_enabled)
+ 		KickTimestampQuery();

@@ -98,8 +98,10 @@ def main():
         for name in BUILD_FILES:
             archive.write(WORK / name, f"work/{name}")
         archive.writestr("work/vpn3-boss-event-index.csv", event_index)
-        recovery_patch = "patches/ps2recomp-vpn3-graphics.patch"
-        archive.write(ROOT / recovery_patch, recovery_patch)
+        for name in ("ps2recomp-vpn3-graphics.patch", "kzgs-windows-presentation.patch",
+                     "pcsx2-windows-presentation.patch"):
+            path = f"patches/{name}"
+            archive.write(ROOT / path, path)
         for name, make_patch in (
             ("ps2recomp.patch", lambda: git_patch(UPSTREAM, ".")),
             ("kzgs.patch", lambda: git_patch(KILLZONE, "ext/kzgs")),

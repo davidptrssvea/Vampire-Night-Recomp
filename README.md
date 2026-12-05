@@ -31,6 +31,8 @@ Default mouse and keyboard controls are **left click** to shoot, **right click**
 
 To update an existing installation, select its folder under **Install location** and click **Set Up Game**, or use **Update Launchers** on the installer completion screen. This reuses the locally built game and its profile.
 
+Windows v0.1.4 gives Direct3D 11 a dedicated presentation surface. It includes the isolated-window fix verified on the RTX 5080 that showed a black window with working audio.
+
 ## Why use the recomp?
 
 On first setup, the recompiler translates the arcade game's MIPS CPU code into C++ and compiles it locally into a native x86-64 game module. A native C++ runtime loads the module and provides the System 246 services the game expects. The Windows build renders through Direct3D 11. You get a single-game setup, built-in arcade controls and a cabinet launch path without configuring a general-purpose emulator or installing build tools.
