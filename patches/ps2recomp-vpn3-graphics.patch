@@ -1,3 +1,113 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+index 8bbe0c6..55ff3ea 100644
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -429,6 +429,7 @@ public:
+     std::atomic<bool> m_path3Masked{false};
+     uint32_t m_vif1PendingPath2ImageQwc = 0u;
+     bool m_vif1PendingPath2DirectHl = false;
++    bool m_vpn3MfifoDiscarding = false;
+     std::vector<uint8_t> m_vif1PendingCommandBytes;
+     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
+ 
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 2864dd9..b276fee 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -8,6 +8,7 @@
+ #include <limits>
+ #include <stdexcept>
+ #include <algorithm>
++#include <cstdlib>
+ #include <optional>
+ #include <string>
+ #include <vector>
+@@ -369,6 +370,7 @@ bool PS2Memory::initialize(size_t ramSize)
+     m_path3MaskedFifo.clear();
+     m_vif1PendingPath2ImageQwc = 0u;
+     m_vif1PendingPath2DirectHl = false;
++    m_vpn3MfifoDiscarding = false;
+     m_vif1PendingCommandBytes.clear();
+     resetEeTimers();
+ 
+@@ -1319,6 +1321,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+ 
+     m_ioRegisters[address] = value;
+ 
++    if (address == 0x1000E000u && (value & 0xCu) != 8u && m_vpn3MfifoDiscarding)
++    {
++        m_vpn3MfifoDiscarding = false;
++        m_stalledDrainChannel = 0u;
++    }
++
+     if (address >= 0x10003C00u && address < 0x10003E00u)
+     {
+         m_vifWriteCount.fetch_add(1, std::memory_order_relaxed);
+@@ -1450,6 +1458,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                                                          readIORegister(0x1000E040u))
+                                           : std::nullopt;
+                     const uint32_t fifoWrite = fifo ? readIORegister(kSprFromDma + 0x10u) : 0u;
++                    static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
+                     uint32_t tagAddr = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x30]);
+                     uint32_t asr0 = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x40]);
+                     uint32_t asr1 = ps2DmacAddressToEe(m_ioRegisters[channelBase + 0x50]);
+@@ -1562,6 +1571,27 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                         uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
+                         uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
+                         const bool inlinePayload = id == 1u || id == 2u || id >= 5u;
++                        if (vpn3Arcade && tagInFifo && (tag & 0x03FF0000u) != 0u)
++                        {
++                            // A mesh payload has been mistaken for a DMA tag. Its QWC can be
++                            // larger than the ring, wedging both the writer and the reader.
++                            ps2Vif1Barrier(Vif1BarrierReason::SyncTransfer);
++                            m_vif1PendingCommandBytes.clear();
++                            m_vif1PendingPath2ImageQwc = 0u;
++                            m_vif1PendingPath2DirectHl = false;
++                            m_vpn3MfifoDiscarding = true;
++                            m_stalledDrainChannel = channelBase;
++                            m_ioRegisters[channelBase + 0x30u] = fifoWrite;
++                            ps2ChainBufferRecycle(std::move(chainBuf));
++                            static unsigned reports = 0u;
++                            if (reports < 12u)
++                            {
++                                ++reports;
++                                std::fprintf(stderr, "[VIF1 MFIFO] discarded damaged frame at %08x (tag %016llx, writer %08x)\n",
++                                             currentTagAddr, static_cast<unsigned long long>(tag), fifoWrite);
++                            }
++                            return true;
++                        }
+                         if (tagInFifo && inlinePayload && fifoAvailable < (static_cast<uint32_t>(tagQwc) + 1u) * 16u)
+                         {
+                             stalled = true;
+@@ -1809,8 +1839,26 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
+     completeDmacChannel(channelBase, fromScratchpad ? 8u : 9u);
+     if (fromScratchpad)
+         advanceDmaStallAddress(kStallSourceFromSpr, mainOffset + byteCount);
+-    if (fifo && (m_ioRegisters[kVif1Dma] & 0x100u) != 0u)
+-        writeIORegister(kVif1Dma, m_ioRegisters[kVif1Dma]);
++    if (fifo)
++    {
++        if (!m_vpn3MfifoDiscarding && (m_ioRegisters[kVif1Dma] & 0x100u) != 0u)
++            writeIORegister(kVif1Dma, m_ioRegisters[kVif1Dma]);
++        if (m_vpn3MfifoDiscarding)
++        {
++            // Vampire Night closes every frame with a separate zero-length END tag.
++            // Release the ring as it is filled, then complete on that frame boundary.
++            m_ioRegisters[kVif1Dma + 0x30u] = m_ioRegisters[channelBase + 0x10u];
++            uint32_t endTag[4]{};
++            if (byteCount == sizeof(endTag))
++                std::memcpy(endTag, m_rdram + mainOffset, sizeof(endTag));
++            if (endTag[0] == 0x70000000u && endTag[1] == 0u && endTag[2] == 0u && endTag[3] == 0u)
++            {
++                m_vpn3MfifoDiscarding = false;
++                m_stalledDrainChannel = 0u;
++                completeDmacChannel(kVif1Dma, 1u);
++            }
++        }
++    }
+     return true;
+ }
+ 
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 index 9dcc55b..7a2745f 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
