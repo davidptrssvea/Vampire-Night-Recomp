@@ -1,0 +1,142 @@
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLContextEGL.h b/pcsx2/GS/Renderers/OpenGL/GLContextEGL.h
+--- a/pcsx2/GS/Renderers/OpenGL/GLContextEGL.h
++++ b/pcsx2/GS/Renderers/OpenGL/GLContextEGL.h
+@@ -7,6 +7,7 @@
+ 
+ #include "glad/egl.h"
+ 
++#include <optional>
+ #include <span>
+ 
+ class GLContextEGL : public GLContext
+@@ -29,6 +30,7 @@
+ 	virtual std::unique_ptr<GLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
+ 
+ protected:
++	virtual std::optional<EGLint> GetNativeVisualId() const { return std::nullopt; }
+ 	virtual EGLDisplay GetPlatformDisplay(Error* error);
+ 	virtual EGLSurface CreatePlatformSurface(EGLConfig config, void* win, Error* error);
+ 
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.h b/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.h
+--- a/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.h
++++ b/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.h
+@@ -16,6 +16,7 @@
+ 	std::unique_ptr<GLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
+ 
+ protected:
++	std::optional<EGLint> GetNativeVisualId() const override;
+ 	EGLDisplay GetPlatformDisplay(Error* error) override;
+ 	EGLSurface CreatePlatformSurface(EGLConfig config, void* win, Error* error) override;
+ };
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.cpp b/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.cpp
+--- a/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GLContextEGLX11.cpp
+@@ -5,6 +5,8 @@
+ 
+ #include "common/Console.h"
+ #include "common/Error.h"
++
++#include <X11/Xlib.h>
+ 
+ GLContextEGLX11::GLContextEGLX11(const WindowInfo& wi)
+ 	: GLContextEGL(wi)
+@@ -34,6 +36,20 @@
+ 	return context;
+ }
+ 
++std::optional<EGLint> GLContextEGLX11::GetNativeVisualId() const
++{
++	auto* display = static_cast<Display*>(m_wi.display_connection);
++	const auto window = reinterpret_cast<Window>(m_wi.window_handle);
++	XWindowAttributes attributes{};
++	if (!display || !window || !XGetWindowAttributes(display, window, &attributes))
++	{
++		Console.Warning("Could not query the X11 window visual for EGL.");
++		return std::nullopt;
++	}
++
++	return static_cast<EGLint>(XVisualIDFromVisual(attributes.visual));
++}
++
+ EGLDisplay GLContextEGLX11::GetPlatformDisplay(Error* error)
+ {
+ 	EGLDisplay dpy = TryGetPlatformDisplay(EGL_PLATFORM_X11_KHR, "EGL_EXT_platform_x11");
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLContextEGL.cpp b/pcsx2/GS/Renderers/OpenGL/GLContextEGL.cpp
+--- a/pcsx2/GS/Renderers/OpenGL/GLContextEGL.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GLContextEGL.cpp
+@@ -460,12 +460,42 @@
+ 	configs.resize(static_cast<u32>(num_configs));
+ 
+ 	std::optional<EGLConfig> config;
+-	for (EGLConfig check_config : configs)
+-	{
+-		if (CheckConfigSurfaceFormat(check_config))
+-		{
+-			config = check_config;
+-			break;
++	const std::optional<EGLint> native_visual = GetNativeVisualId();
++	if (native_visual)
++	{
++		// Prefer a config for the visual of the existing X11 window. The
++		// first RGB888 config may use a different visual on this driver.
++		for (EGLConfig candidate : configs)
++		{
++			EGLint config_visual;
++			if (!eglGetConfigAttrib(m_display, candidate, EGL_NATIVE_VISUAL_ID, &config_visual) ||
++				config_visual != *native_visual)
++			{
++				continue;
++			}
++
++			if (!config)
++				config = candidate;
++			if (CheckConfigSurfaceFormat(candidate))
++			{
++				config = candidate;
++				break;
++			}
++		}
++
++		if (!config)
++			Console.WarningFmt("No EGL config matches X11 visual 0x{:x}, trying the default selection.", *native_visual);
++	}
++
++	if (!config)
++	{
++		for (EGLConfig candidate : configs)
++		{
++			if (CheckConfigSurfaceFormat(candidate))
++			{
++				config = candidate;
++				break;
++			}
+ 		}
+ 	}
+ 
+@@ -473,6 +503,13 @@
+ 	{
+ 		Console.Warning("No EGL configs matched exactly, using first.");
+ 		config = configs.front();
++	}
++
++	if (native_visual)
++	{
++		EGLint config_visual;
++		if (eglGetConfigAttrib(m_display, config.value(), EGL_NATIVE_VISUAL_ID, &config_visual))
++			Console.WriteLnFmt("EGL X11 window visual 0x{:x}, selected config visual 0x{:x}.", *native_visual, config_visual);
+ 	}
+ 
+ 	const int attribs[] = {
+@@ -530,7 +567,11 @@
+ 
+ 	if (make_current && !eglMakeCurrent(m_display, m_surface, m_surface, m_context))
+ 	{
+-		Console.ErrorFmt("eglMakeCurrent() failed: 0x{:x}", eglGetError());
++		const EGLint egl_error = eglGetError();
++		if (egl_error == EGL_SUCCESS)
++			Console.Error("eglMakeCurrent() returned EGL_FALSE without an EGL error (EGL_SUCCESS).");
++		else
++			Console.ErrorFmt("eglMakeCurrent() failed: 0x{:x}", egl_error);
+ 		if (m_surface != EGL_NO_SURFACE)
+ 		{
+ 			eglDestroySurface(m_display, m_surface);

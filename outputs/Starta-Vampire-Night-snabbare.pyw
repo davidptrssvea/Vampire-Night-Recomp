@@ -907,14 +907,14 @@ def game_settings_environment(settings, launch_practice):
 
 
 def run_game(command, directory, env, settings, launch_practice, settings_path, pause_path, *,
-             wait_for_exit=False, log_path=None):
+             wait_for_exit=False, log_path=None, log_filter=None):
     log_path = log_path or directory / "play-d3d11.log"
     with log_path.open("wb") as log:
         while True:
             child = subprocess.Popen(command, cwd=directory,
                                      env=env | game_settings_environment(settings, launch_practice),
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL,
-                                     stdout=log, stderr=subprocess.STDOUT)
+                                     stdout=subprocess.PIPE if log_filter else log, stderr=subprocess.STDOUT)
             if os.name == "nt":
                 try:
                     message = f"Performance CPU sets selected for the game. {select_performance_cores(child.pid)}\n"
@@ -922,6 +922,18 @@ def run_game(command, directory, env, settings, launch_practice, settings_path, 
                     message = f"Windows will select CPU cores for the game. {error}\n"
                 log.write(message.encode("utf-8"))
                 log.flush()
+            if log_filter:
+                try:
+                    with child.stdout:
+                        for line in child.stdout:
+                            message = log_filter(line.decode("utf-8", errors="replace"))
+                            if message:
+                                log.write(message.encode("utf-8"))
+                                log.flush()
+                except OSError:
+                    child.kill()
+                    child.wait()
+                    raise
             if not launch_practice:
                 return child.wait() if wait_for_exit else None
             result = child.wait()

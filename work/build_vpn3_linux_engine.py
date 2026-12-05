@@ -12,7 +12,8 @@ from build_vpn3_portable_host import write_guest_headers
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE_STAMP = "linux-native-engine-v5"
+ENGINE_TOOLCHAIN = "linux-native-engine-v5"
+ENGINE_STAMP = "linux-native-engine-v6"
 DEPS = {
     "raylib": "RAYLIB",
     "libdwarf": "LIBDWARF",
@@ -93,6 +94,7 @@ def main():
         apply_source_patch(ps2recomp, patches / "ps2recomp-linux-input.patch")
         apply_source_patch(ps2recomp, patches / "ps2recomp-linux-ranking-probe.patch")
         apply_source_patch(pcsx2, patches / "pcsx2-linux-gl.patch")
+        apply_source_patch(pcsx2, patches / "pcsx2-linux-egl-visual.patch")
         apply_source_patch(pcsx2, patches / "pcsx2-linux-perf.patch")
         apply_source_patch(pcsx2, patches / "pcsx2-linux-display.patch")
         apply_source_patch(pcsx2, patches / "pcsx2-linux-pipeline-lifetime.patch")

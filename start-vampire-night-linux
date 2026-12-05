@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import pwd
 from queue import Empty, SimpleQueue
 import re
 import runpy
@@ -28,8 +29,32 @@ IMPORT_PHASES = {
 sys.path.insert(0, str(ROOT / "work"))
 sys.path.insert(0, str(ROOT / "outputs/vpn3-prototype"))
 
-from build_vpn3_linux_engine import ENGINE_STAMP
+from build_vpn3_linux_engine import ENGINE_STAMP, ENGINE_TOOLCHAIN
 from discover_dump import find_dump
+
+
+LOG_PATH_START = re.compile(r"(?<![\w./\\-])(?:file:/+|[A-Za-z]:[\\/]|\\\\|~/|\.\.?/|/)")
+
+
+def private_game_log_filter():
+    usernames = {os.environ.get("USER"), os.environ.get("LOGNAME")}
+    try:
+        usernames.add(pwd.getpwuid(os.getuid()).pw_name)
+    except KeyError:
+        pass
+    names = "|".join(re.escape(name) for name in sorted(filter(None, usernames), key=len, reverse=True))
+    account_name = re.compile(rf"(?<![\w-])(?:{names})(?![\w-])") if names else None
+
+    def redact(line):
+        if "SYSTEM: Working Directory:" in line:
+            return ""
+        if path := LOG_PATH_START.search(line):
+            # Native messages can contain unquoted paths with spaces. Omit the
+            # rest of the line rather than guessing where the path ends.
+            line = line[:path.start()] + "[path omitted]" + ("\n" if line.endswith("\n") else "")
+        return account_name.sub("[user]", line) if account_name else line
+
+    return redact
 
 
 def build(command, **kwargs):
@@ -264,8 +289,8 @@ def main():
     if manual and len(manual) != len(files):
         parser.error("Pass --dongle, --disc and --bios together.")
 
-    # Keep the older preview's engine separate. It was patched against different sources.
-    tools = profile / ENGINE_STAMP
+    # Keep the R2 toolchain and rebuild it when the engine stamp changes.
+    tools = profile / ENGINE_TOOLCHAIN
     engine = tools / "ps2recomp-vpn3-build/vpn3-host"
     engine_stamp = tools / ENGINE_STAMP
     opengl = args.renderer == "opengl"
@@ -376,7 +401,8 @@ def main():
             environment.pop("VPN3_REQUIRE_HARDWARE_GS", None)
         log_path = profile / "game.log"
         status = launcher["run_game"]([engine, elf], run_dir, environment, settings, launch_practice,
-                                      settings_path, pause_path, wait_for_exit=True, log_path=log_path)
+                                      settings_path, pause_path, wait_for_exit=True, log_path=log_path,
+                                      log_filter=private_game_log_filter())
         if status:
             print(f"The game stopped with exit status {status}. See {log_path}", file=sys.stderr)
         return status

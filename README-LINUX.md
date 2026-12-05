@@ -2,6 +2,8 @@
 
 This is the native x86-64 Linux preview for Vampire Night Export. It uses hardware-accelerated OpenGL and the native microVU recompiler for VU1 by default. The settings launcher and pause menu share their controls and settings with the Windows build.
 
+The R3 EGL test build checks whether matching the EGL configuration to the X11 window's visual helps with startup on NVIDIA. It records both visual IDs in `game.log` so they can be compared if startup still fails. Use your existing profile with the new launcher. The first launch rebuilds the native engine from source.
+
 ## Requirements
 
 - An x86-64 Linux PC with AVX2 and an X11 or XWayland desktop. WSL2 with WSLg can also provide the display.
@@ -51,7 +53,7 @@ Run `./start-vampire-night-linux --settings` to open the launcher. **5** inserts
 
 For a cabinet, enable **Start Direct Play in fullscreen** in Display and use `./start-vampire-night-linux --direct-play` as the launch command. Direct Play uses the profile's saved settings. To start a particular practice fight from the command line, use `./start-vampire-night-linux --chapter 2 --practice-entry boss`.
 
-The default profile is `${XDG_DATA_HOME:-$HOME/.local/share}/vampire-night-recomp`. Use `--profile "/path/to/profile"` to choose another folder. The graphical setup writes `setup.log`. Import details are saved to `setup-logs/`, and game logs go to `game.log`. Keep your local profile private because it contains files derived from your dump.
+The default profile is `${XDG_DATA_HOME:-$HOME/.local/share}/vampire-night-recomp`. Use `--profile "/path/to/profile"` to choose another folder. The graphical setup writes `setup.log`. Import details are saved to `setup-logs/`. The launcher omits the working directory and masks local account names and paths in `game.log`. Keep your local profile private because it contains files derived from your dump.
 
 ## Renderers and upgrades
 
