@@ -106,10 +106,32 @@ internal static class Bootstrap
                         }
                     }
                     File.WriteAllText(Path.Combine(stage, ".complete"), id);
-                    Directory.Move(stage, app);
+                    MoveExtractedPackage(stage, app);
                     return app;
                 }
                 finally { mutex.ReleaseMutex(); }
+            }
+        }
+    }
+
+    private static void MoveExtractedPackage(string stage, string app)
+    {
+        // Windows file scanning can briefly hold a handle in the extracted directory.
+        for (int attempt = 0; ; ++attempt)
+        {
+            try
+            {
+                Directory.Move(stage, app);
+                return;
+            }
+            catch (Exception error)
+            {
+                int win32Code = error.HResult & 0xFFFF;
+                bool temporary = (error is IOException || error is UnauthorizedAccessException) &&
+                    (win32Code == 5 || win32Code == 32 || win32Code == 33);
+                if (!temporary || attempt >= 11)
+                    throw;
+                Thread.Sleep(500);
             }
         }
     }
