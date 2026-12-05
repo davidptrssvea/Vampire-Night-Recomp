@@ -1,0 +1,132 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 9dcc55b..7a2745f 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -545,6 +545,7 @@ namespace
+         }
+ 
+         bool active = false;
++        bool discardContinuation = false;
+         uint64_t codeGeneration = UINT64_MAX;
+         PS2Memory *sharedMemory = nullptr;
+         uint8_t *savedData = nullptr;
+@@ -561,6 +562,12 @@ namespace
+         thread_local CompiledVu1 backend(memory);
+         if (!backend.active)
+             return false;
++        if (backend.discardContinuation)
++        {
++            if (pc == UINT32_MAX)
++                return true;
++            backend.discardContinuation = false;
++        }
+ 
+         static_assert(PS2_VU1_CODE_SIZE == kKzvuCodeSize && PS2_VU1_DATA_SIZE == kKzvuDataSize);
+         static const bool shareWorkerData = std::getenv("PS2X_VIF1_SHARE_VU_RAM") != nullptr;
+@@ -580,6 +587,20 @@ namespace
+         kzvuSetTop(top, itop);
+         kzvuSetFBRST(fbrst);
+         kzvuExecute(pc, 65536u); // UINT32_MAX means MSCNT, at the retained TPC.
++        static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
++        if (vpn3Arcade && kzvuRunning())
++        {
++            // Damage from a timed-out program must stop before VIF reuses its memory.
++            kzvuAbort();
++            backend.discardContinuation = true;
++            static thread_local unsigned reports = 0;
++            if (reports < 12)
++            {
++                ++reports;
++                std::fprintf(stderr, "[VU1] discarded an over-budget program at %08x (TOP=%03x ITOP=%03x)\n",
++                             pc, top, itop);
++            }
++        }
+         if (!backend.sharedMemory)
+             std::memcpy(memory.getVU1Data(), kzvuDataMem(), PS2_VU1_DATA_SIZE);
+         vpuStat = (vpuStat & ~0x0600u) | (kzvuVpuStat() & 0x0600u);
+@@ -3502,6 +3523,35 @@ void PS2Runtime::postEeEvent(EeEvent event)
+ 
+ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+ {
++    const bool due = m_eeScheduler->checkpointDue(cycles);
++
++    // nlObjPutModifyParam deliberately spins on a nonpositive strip length.
++    // The alpha-only caller can finish without modifying the rejected strip.
++    static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
++    if (due && vpn3Arcade)
++    {
++        auto* context = m_eeScheduler->currentContext();
++        if (context && context->pc == 0x1765D0u)
++        {
++            constexpr uint32_t savedRaOffset = 112u;
++            const uint32_t stack = getRegU32(context, 29) & PS2_RAM_MASK;
++            const uint8_t *ram = m_memory.getRDRAM();
++            if (stack <= PS2_RAM_SIZE - savedRaOffset - sizeof(uint32_t) &&
++                readVpn3Word(ram, stack + savedRaOffset) == 0x1748DCu &&
++                readVpn3Word(ram, 0x1765D0u) == 0x1000FFFFu)
++            {
++                static bool reported = false;
++                if (!reported)
++                {
++                    std::fprintf(stderr, "[VPN3 MODEL] skipped invalid alpha strip at %08x (length %08x)\n",
++                                 getRegU32(context, 16), getRegU32(context, 3));
++                    reported = true;
++                }
++                context->pc = 0x176648u;
++            }
++        }
++    }
++
+     static const bool traceModel = std::getenv("VPN3_TRACE_MODEL") != nullptr;
+     static bool modelReported = false;
+     if (traceModel && !modelReported)
+@@ -3525,7 +3575,7 @@ bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
+             modelReported = true;
+         }
+     }
+-    return m_eeScheduler->checkpointDue(cycles);
++    return due;
+ }
+ 
+ [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index b080814..b24e0ea 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -2,6 +2,8 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_vif1_worker.h"
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <immintrin.h>
+ 
+@@ -409,6 +411,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         data = joined.data();
+         sizeBytes = static_cast<uint32_t>(joined.size());
+     }
++    static const bool vpn3Arcade = std::getenv("VPN3_PLAY") != nullptr;
+     uint32_t pos = 0;
+     const auto deferCommand = [&](uint32_t offset)
+     {
+@@ -947,9 +950,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             pos += totalBytes;
+             continue;
+         }
+-        else
++        else if (vpn3Arcade)
+         {
+-            continue;
++            // Bytes following an invalid command may still be part of a damaged payload.
++            static thread_local unsigned reports = 0;
++            if (reports < 12)
++            {
++                ++reports;
++                std::fprintf(stderr, "[VIF1] rejected unknown command %08x at %04x/%04x\n",
++                             cmd, commandOffset, sizeBytes);
++            }
++            return;
+         }
+     }
+ }

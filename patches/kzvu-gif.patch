@@ -1,7 +1,22 @@
+diff --git a/ext/kzvu/include/kzvu.h b/ext/kzvu/include/kzvu.h
+index f346383..745f8ec 100644
+--- a/ext/kzvu/include/kzvu.h
++++ b/ext/kzvu/include/kzvu.h
+@@ -107,6 +107,9 @@ uint32_t kzvuExecute(uint32_t startPcBytes, uint32_t maxCycles);
+ // MSCNT / budget resume: continues a program that stopped because its cycle budget ran out. Returns cycles used
+ // (0 if VU1 is idle).
+ uint32_t kzvuContinue(uint32_t maxCycles);
++
++// Stops the current program and discards its unfinished PATH1 packet.
++void kzvuAbort();
+ // VBS1: a program is running (started and has not reached its E bit, i.e. it ran out of budget).
+ bool kzvuRunning();
+ // VU1 half of VU0's VPU_STAT: 0x100 VBS1 busy, 0x200 VDS1 stopped on D bit, 0x400 VTS1 stopped on T bit,
 diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
+index c048073..4aff2df 100644
 --- a/ext/kzvu/shim/KzvuShims.cpp
 +++ b/ext/kzvu/shim/KzvuShims.cpp
-@@ -182,6 +182,7 @@
+@@ -139,6 +139,7 @@ u8* SysMemory::GetCodePtr(size_t offset)
  // ---- GIF PATH1 (XGKICK) -------------------------------------------------------------------------------------------------
  static kzvu::XgkickFn s_xgkick_fn = nullptr;
  static void* s_xgkick_user = nullptr;
@@ -9,7 +24,7 @@ diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
  static std::vector<u8> s_gif_buf;   // bytes of the packet being collected
  static u32 s_gif_start_qw = 0;      // VU1 data address (qwords) the collected packet started at
  static u64 s_gif_packets = 0;
-@@ -201,6 +202,7 @@
+@@ -158,6 +159,7 @@ void kzvu::SetXgkickCallback(XgkickFn fn, void* user)
  void kzvu::GifReset()
  {
  	s_gif_buf.clear();
@@ -17,7 +32,7 @@ diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
  }
  
  u64 kzvu::GifPacketCount()
-@@ -277,7 +279,7 @@
+@@ -234,7 +236,7 @@ static u64 s_xgkick_checked = 0, s_xgkick_mismatch = 0;
  // Emits every complete packet (tags up to and including the one with EOP) at the front of the buffer.
  static void GifEmitComplete()
  {
@@ -26,7 +41,7 @@ diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
  	size_t packet_start = 0;
  	while (pos + 16 <= s_gif_buf.size())
  	{
-@@ -297,6 +299,7 @@
+@@ -254,6 +256,7 @@ static void GifEmitComplete()
  		s_gif_buf.erase(s_gif_buf.begin(), s_gif_buf.begin() + packet_start);
  		s_gif_start_qw = (s_gif_start_qw + static_cast<u32>(packet_start / 16)) & 0x3ff;
  	}
@@ -34,7 +49,7 @@ diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
  }
  
  void KzvuGifPath::CopyGSPacketData(u8* pMem, u32 size, bool aligned)
-@@ -359,6 +362,7 @@
+@@ -316,6 +319,7 @@ u32 KzvuGifUnit::TransferGSPacketData(GIF_TRANSFER_TYPE tranType, u8* pMem, u32
  		}
  		if (packet_start < size)
  			GifAppend(pMem + packet_start, size - packet_start);
@@ -42,7 +57,7 @@ diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
  		return size;
  	}
  	GifAppend(pMem, size);
-@@ -375,9 +379,12 @@
+@@ -332,9 +336,12 @@ u32 KzvuGifUnit::GetGSPacketSize(GIF_PATH pathIdx, u8* pMem, u32 offset, u32 siz
  	{
  		Gif_Tag gifTag(&pMem[offset & memMask]);
  		incTag(offset, curSize, 16 + gifTag.len); // Tag + Data length
@@ -57,15 +72,32 @@ diff --git a/ext/kzvu/shim/KzvuShims.cpp b/ext/kzvu/shim/KzvuShims.cpp
  		}
  		if (curSize >= size)
 diff --git a/ext/kzvu/src/kzvu.cpp b/ext/kzvu/src/kzvu.cpp
+index 78ca03a..0f09652 100644
 --- a/ext/kzvu/src/kzvu.cpp
 +++ b/ext/kzvu/src/kzvu.cpp
-@@ -311,6 +311,9 @@
+@@ -311,7 +311,8 @@ uint32_t kzvuExecute(uint32_t startPcBytes, uint32_t maxCycles)
  		if (VU0.VI[REG_VPU_STAT].UL & 0x100)
  		{
  			Console.Warning("kzvu: force-stopping VU1, it ran for too long");
+-			VU0.VI[REG_VPU_STAT].UL &= ~0x100;
 +			// The abandoned program can leave a partial PATH1 packet behind.
-+			VU1.xgkickenable = false;
-+			kzvu::GifReset();
- 			VU0.VI[REG_VPU_STAT].UL &= ~0x100;
++			kzvuAbort();
  		}
  	}
+ 
+@@ -324,6 +325,15 @@ uint32_t kzvuExecute(uint32_t startPcBytes, uint32_t maxCycles)
+ 	return used;
+ }
+ 
++void kzvuAbort()
++{
++	if (!s_init)
++		return;
++	VU1.xgkickenable = false;
++	kzvu::GifReset();
++	VU0.VI[REG_VPU_STAT].UL &= ~0x100u;
++}
++
+ uint32_t kzvuContinue(uint32_t maxCycles)
+ {
+ 	if (!s_init || !(VU0.VI[REG_VPU_STAT].UL & 0x100))

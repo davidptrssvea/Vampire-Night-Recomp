@@ -103,7 +103,7 @@ def prepare_tools(graphics_deps, job, logs):
     graphics_dependencies(graphics_deps, destination)
     patch_dir = PACKAGE / "patches"
     for path, repo, commit, *patches in (
-        (source, "ran-j/PS2Recomp", PS2RECOMP, "ps2recomp.patch"),
+        (source, "ran-j/PS2Recomp", PS2RECOMP, "ps2recomp.patch", "ps2recomp-vpn3-graphics.patch"),
         (deps / "killzone-recomp-ref", "drakolordx7/KillzoneRecomp", KILLZONE, "kzgs.patch", "kzvu-gif.patch"),
         (deps / PCSX2_DIR, "PCSX2/pcsx2", PCSX2, "pcsx2.patch"),
         (tools / "libchdr-ref", "rtissera/libchdr", LIBCHDR),
