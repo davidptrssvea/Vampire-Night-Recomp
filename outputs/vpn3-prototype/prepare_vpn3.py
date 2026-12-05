@@ -4,10 +4,57 @@ import argparse
 import hashlib
 import struct
 from pathlib import Path
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zlib import error as ZlibError
 
 
 EXPORT_ELF_SHA256 = "7d900d8f9d32038d4104f8318feac47391e3f83656a6a58dcbedeeaeb7218a73"
-CARD_IMAGE_SIZE = 8_650_752
+PAGE_DATA_SIZE = 512
+PAGE_SPARE_SIZE = 16
+PAGE_COUNT = 16_384
+PAGE_STRIDE = PAGE_DATA_SIZE + PAGE_SPARE_SIZE
+CARD_IMAGE_SIZE = PAGE_COUNT * PAGE_STRIDE
+ZIP_MAGIC = b"PK\x03\x04"
+
+
+def read_split_card(stream):
+    with ZipFile(stream) as archive:
+        parts = []
+        for name, page_bytes in (("vpn3verb.ic002", PAGE_DATA_SIZE), ("vpn3verb_spr.ic002", PAGE_SPARE_SIZE)):
+            entries = [entry for entry in archive.infolist()
+                       if not entry.is_dir() and entry.filename.rsplit("/", 1)[-1].casefold() == name]
+            if len(entries) != 1:
+                raise ValueError(f"The VPN3 ZIP needs exactly one {name} file.")
+            entry = entries[0]
+            if entry.file_size != PAGE_COUNT * page_bytes:
+                raise ValueError(f"Unexpected size for {name} in the VPN3 ZIP.")
+            if entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                raise ValueError(f"Use standard ZIP compression for {name}.")
+            parts.append(archive.read(entry))
+
+    data, spare = parts
+    card = bytearray(CARD_IMAGE_SIZE)
+    for page in range(PAGE_COUNT):
+        start = page * PAGE_STRIDE
+        data_start = page * PAGE_DATA_SIZE
+        spare_start = page * PAGE_SPARE_SIZE
+        card[start:start + PAGE_DATA_SIZE] = data[data_start:data_start + PAGE_DATA_SIZE]
+        card[start + PAGE_DATA_SIZE:start + PAGE_STRIDE] = spare[spare_start:spare_start + PAGE_SPARE_SIZE]
+    return card
+
+
+def read_dongle(path, include_sidecars=False):
+    with path.open("rb") as stream:
+        magic = stream.read(len(ZIP_MAGIC))
+        stream.seek(0)
+        if magic == ZIP_MAGIC or path.suffix.casefold() == ".zip":
+            try:
+                card = read_split_card(stream)
+            except (BadZipFile, RuntimeError, NotImplementedError, EOFError, ZlibError) as error:
+                raise ValueError(f"Could not read the VPN3 ZIP. {error}") from error
+        else:
+            card = stream.read(CARD_IMAGE_SIZE + 1)
+    return read_card(card, include_sidecars)
 
 
 def u32(data, offset):
@@ -18,9 +65,9 @@ def read_card(card, include_sidecars=False):
     if not card.startswith(b"Sony PS2 Memory Card Format ") or len(card) != CARD_IMAGE_SIZE:
         raise ValueError("Expected an 8 MB PS2 card image with ECC bytes")
     page_size, pages_per_cluster = struct.unpack_from("<HH", card, 0x28)
-    if (page_size, pages_per_cluster, u32(card, 0x30)) != (512, 2, 8192):
+    if (page_size, pages_per_cluster, u32(card, 0x30)) != (PAGE_DATA_SIZE, 2, PAGE_COUNT // 2):
         raise ValueError("Unexpected card geometry")
-    stride = 528
+    stride = PAGE_STRIDE
     cluster_size = page_size * pages_per_cluster
     slots = cluster_size // 4
     allocation, allocation_end, root = struct.unpack_from("<III", card, 0x34)
@@ -138,7 +185,7 @@ def main():
     args = parser.parse_args()
     if args.stage_card and not args.dongle:
         parser.error("--stage-card requires --dongle")
-    files = read_card(args.dongle.read_bytes(), args.stage_card) if args.dongle else {}
+    files = read_dongle(args.dongle, args.stage_card) if args.dongle else {}
     elf = files["VPNGAME"] if args.dongle else args.elf.read_bytes()
     if hashlib.sha256(elf).hexdigest() != EXPORT_ELF_SHA256:
         raise ValueError("This probe is pinned to the verified VPN3 Ver.B Export ELF")

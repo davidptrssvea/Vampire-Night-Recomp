@@ -7,7 +7,7 @@ import json
 import struct
 from pathlib import Path
 
-from prepare_vpn3 import EXPORT_ELF_SHA256, read_card
+from prepare_vpn3 import EXPORT_ELF_SHA256, read_dongle
 
 
 def describe(elf, card_files, work_dir):
@@ -156,7 +156,7 @@ def main():
     parser.add_argument("--dongle", required=True, type=Path)
     parser.add_argument("--work-dir", required=True, type=Path)
     args = parser.parse_args()
-    files = read_card(args.dongle.read_bytes(), include_sidecars=True)
+    files = read_dongle(args.dongle, include_sidecars=True)
     args.work_dir.mkdir(parents=True, exist_ok=True)
     ranges, overlays = describe(files["VPNGAME"], files, args.work_dir)
     write_map(args.work_dir / "vpn3-functions.csv", ranges)

@@ -10,11 +10,13 @@ Windows 10 or 11 x64, an AVX2-capable CPU, a Direct3D 11 graphics device, and a 
 
 | Setup field | Required file | Example |
 | --- | --- | --- |
-| **VPN3 dongle** | Vampire Night **VPN3 Ver.B Export** dongle image (`.ps2` or `.bin`) | `NM00003 VPN3, Ver.B.ps2` |
+| **VPN3 dongle** | Vampire Night **VPN3 Ver.B Export** dongle image (`.ps2` or `.bin`), or the split dongle in `vnight.zip` | `NM00003 VPN3, Ver.B.ps2` or `vnight.zip` |
 | **Arcade disc** | Vampire Night **NM00003 arcade CD-ROM** in CHD v5 format (`.chd`) | `NM00003 VPN1 CD0 (CD-ROM).chd` |
 | **System 246 BIOS** | An unpacked System 246 BIOS ROM (`.7d`, `.8g`, `.bin` or `.rom`) | `r27v1602f.7d` or `r27v1602f.8g` |
 
 File names can vary. The **VPN1** label on the arcade disc is expected with the **VPN3** dongle. If the BIOS comes in a ZIP, extract the ROM first. The installer contains the toolchain. You supply the dongle, disc and BIOS.
+
+The installer reads `vnight.zip` directly and combines `vpn3verb.ic002` with `vpn3verb_spr.ic002` during import.
 
 ## Install and play
 
