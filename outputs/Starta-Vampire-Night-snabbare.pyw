@@ -188,7 +188,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
     settings = {"resolution": "original", "aspect": "4:3", "aa": "off", "af": 0, "sight": "standard", "crt": "off",
                 "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "player_mode": 0,
                 "difficulty": "E", "practice_chapter": 1, "practice_entry": "start", "p2_sight": "red-square",
-                "direct_fullscreen": False, "vsync": False}
+                "direct_fullscreen": False, "vsync": False, "cabinet_outputs": False}
     settings.update({key: code for key, _, code in BINDINGS})
     settings.update({key: 0 for key, _, _ in P2_BINDINGS})
     settings.update({key: default for key, _, default, _ in VOLUMES})
@@ -241,7 +241,8 @@ def load_settings(path, pause_path=None, *, baseline=None):
                "free_play": (False, True), "crt": dict(CRT_MODES), "show_fps": (False, True),
                "player_mode": range(len(PLAYER_MODES)), "difficulty": dict(DIFFICULTY_PRESETS),
                "practice_chapter": dict(PRACTICE_CHAPTERS), "p2_sight": dict(SIGHTS),
-               "direct_fullscreen": (False, True), "vsync": (False, True)}
+               "direct_fullscreen": (False, True), "vsync": (False, True),
+               "cabinet_outputs": (False, True)}
     for key, allowed in choices.items():
         value = saved.get(key)
         if type(value) is type(settings[key]) and value in allowed:
@@ -587,6 +588,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     show_fps = tk.BooleanVar(value=settings["show_fps"])
     vsync = tk.BooleanVar(value=settings["vsync"])
     direct_fullscreen = tk.BooleanVar(value=settings["direct_fullscreen"])
+    cabinet_outputs = tk.BooleanVar(value=settings["cabinet_outputs"])
     bindings = {key: settings[key] for key, _, _ in BINDINGS}
     binding_text = {key: tk.StringVar(value=KEY_NAMES[code]) for key, code in bindings.items()}
     levels = {key: tk.IntVar(value=settings[key]) for key, _, _, _ in VOLUMES}
@@ -595,15 +597,15 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     custom_sights = {key: tk.StringVar(value=settings[key]) for key in CUSTOM_SIGHTS}
     choice = None
 
-    def save_startup_mode():
+    def save_startup_option(key, variable):
         if settings_path is None:
             return
         saved = read_settings_file(settings_path)
-        saved["direct_fullscreen"] = direct_fullscreen.get()
+        saved[key] = variable.get()
         try:
             save_settings_file(settings_path, saved)
         except OSError as error:
-            direct_fullscreen.set(not direct_fullscreen.get())
+            variable.set(not variable.get())
             messagebox.showerror("Vampire Night Export", str(error), parent=window)
 
     def play():
@@ -616,7 +618,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                       crt=CRT_MODES[crt.current()][0],
                       difficulty=DIFFICULTY_PRESETS[difficulty.current()][0],
                       raw_mouse=raw_mouse.get(), free_play=free_play.get(), show_fps=show_fps.get(), vsync=vsync.get(),
-                      direct_fullscreen=direct_fullscreen.get(),
+                      direct_fullscreen=direct_fullscreen.get(), cabinet_outputs=cabinet_outputs.get(),
                       player_mode=player_mode.current(), practice_chapter=chapter,
                       practice_entry=practice_entries(chapter)[practice_entry.current()][0],
                       launch_practice=tabs.select() == str(practice), **bindings)
@@ -717,7 +719,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     ttk.Checkbutton(graphics, text="VSync", variable=vsync).grid(
         row=6, column=1, sticky="w", pady=("5p", 0))
     ttk.Checkbutton(graphics, text="Start Direct Play in fullscreen", variable=direct_fullscreen,
-                    command=save_startup_mode).grid(row=7, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+                    command=lambda: save_startup_option("direct_fullscreen", direct_fullscreen)).grid(row=7, column=0, columnspan=2, sticky="w", pady=("5p", 0))
     difficulty = select_option(gameplay, 0, "difficulty", "Difficulty", DIFFICULTY_PRESETS, width=32)
     ttk.Label(gameplay,
               text="HP changes apply to the starting health of zombies, vampires, and villagers. "
@@ -726,6 +728,9 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                   row=1, column=0, columnspan=2, sticky="w", pady=("3p", "9p"))
     ttk.Checkbutton(gameplay, text="Free Play (no credits required)", variable=free_play).grid(
         row=2, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(gameplay, text="MAME network outputs (TCP 8000)", variable=cabinet_outputs,
+                    command=lambda: save_startup_option("cabinet_outputs", cabinet_outputs)).grid(
+        row=3, column=0, columnspan=2, sticky="w", pady=("5p", 0))
     practice_chapter = select_option(practice, 0, "practice_chapter", "Chapter", PRACTICE_CHAPTERS)
     practice_entry = select_option(practice, 1, "practice_entry", "Start at", practice_entries(settings["practice_chapter"]))
 
@@ -931,6 +936,8 @@ def game_settings_environment(settings, launch_practice):
     env.update({f"VPN3_{key.upper()}": settings[key] for key in CUSTOM_SIGHTS})
     if settings["raw_mouse"]:
         env["VPN3_RAW_MOUSE"] = "1"
+    if settings["cabinet_outputs"]:
+        env["VPN3_CABINET_OUTPUTS"] = "1"
     if settings["free_play"] or launch_practice:
         env["VPN3_FREE_PLAY"] = "1"
     if launch_practice:

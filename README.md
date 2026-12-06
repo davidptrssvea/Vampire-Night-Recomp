@@ -56,6 +56,8 @@ On first setup, the recompiler translates the arcade game's MIPS CPU code into C
 2. Point your frontend at **Vampire Night Recomp - Direct Play.exe** in the game folder. It uses the same profile and stays running until the game exits.
 3. For two light guns, use **Controls → Player input → Two Light Guns (Raw Input)**. Each gun must send absolute mouse coordinates as a separate Windows Raw Input device. Aim at the game image and pull each trigger when prompted. **Enter** joins Player 1. **2** or the second gun's middle mouse button joins Player 2. Use **Display → Sinden border** for the white tracking border.
 
+For recoil and start button lamps on Windows, enable **Gameplay → MAME network outputs (TCP 8000)**. Network clients connect to `127.0.0.1:8000`. Classic MAMEHooker detects the game through Windows messages. Both use the game name `vnight`. In your `vnight.ini` profile, map `P1_GunRecoil` and `P2_GunRecoil` to the guns, and `P1_LmpStart` and `P2_LmpStart` to the lamps. Direct Play uses the same setting.
+
 For mouse and controller co-op, select **Mouse + Controller**. For two controllers, use **Automatic**. Open **Controls → Player 2** for the second player's bindings. Dual-gun routing has been tested with simulated devices. Feedback from physical two-gun setups is welcome.
 
 For solo play with other devices plugged in, choose **Controls → Player input → Single Player (Player 2 Off)**. Turn on **VSync** under **Display** to reduce tearing. Use **Choose PNG…** under either player's controls to import a transparent crosshair up to 512 × 512 pixels. The center of the image is the aiming point. The size setting applies to every style. Thickness applies to the built-in sights.
