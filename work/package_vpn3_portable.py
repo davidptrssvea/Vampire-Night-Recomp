@@ -92,6 +92,8 @@ def main():
     parser.add_argument("--llvm", type=Path, default=BUILD / "llvm-mingw-20261202-ucrt-x86_64")
     parser.add_argument("--redist", type=Path, default=candidate[-1] if candidate else None)
     parser.add_argument("--python", type=Path, default=Path(sys.base_prefix))
+    parser.add_argument("--cpu-target", choices=("avx2", "sse41"), default="avx2",
+                        help="CPU target of the prebuilt Windows toolchain and host")
     args = parser.parse_args()
     if not args.redist:
         parser.error("Provide the application-local MSVC redistributable folder.")
@@ -113,6 +115,7 @@ def main():
     archive_path = BUILD / "payload.zip"
     with ZipFile(archive_path, "w", compression=ZIP_DEFLATED, compresslevel=5) as archive:
         archive.write(PORTABLE / "setup.pyw", "setup.pyw")
+        archive.writestr("cpu-target.txt", args.cpu_target + "\n")
         archive.write(installed, "installed-launcher.exe")
         archive.write(direct, "direct-play.exe")
         archive.write(PORTABLE / "README.md", "README.md")

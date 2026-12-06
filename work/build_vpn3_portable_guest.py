@@ -148,7 +148,7 @@ def prepare_units(job, scratch, target, weights):
     return units
 
 
-def compile_guest(job, scratch, compiler, headers, jobs, optimization):
+def compile_guest(job, scratch, compiler, headers, jobs, optimization, cpu_target):
     target = scratch / "portable-compile"
     target.mkdir(exist_ok=True)
     weights = {}
@@ -160,7 +160,8 @@ def compile_guest(job, scratch, compiler, headers, jobs, optimization):
             write_source(wrapped, sanitize(path.read_text(encoding="utf-8")))
             path = wrapped
         sources.append(path)
-    build_options = ("-std=gnu++20", "-mavx2", optimization, "-fno-exceptions", "-funwind-tables",
+    cpu_flag = "-msse4.1" if cpu_target == "sse41" else "-mavx2"
+    build_options = ("-std=gnu++20", cpu_flag, optimization, "-fno-exceptions", "-funwind-tables",
                      "-I", headers, "-I", job / "output")
     for path in sources:
         if path not in weights:
@@ -218,6 +219,7 @@ def main():
     parser.add_argument("--reuse-sources", action="store_true")
     parser.add_argument("--jobs", type=int, choices=range(1, 7), default=None)
     parser.add_argument("--unoptimized", action="store_true")
+    parser.add_argument("--cpu-target", choices=("avx2", "sse41"), default="avx2")
     args = parser.parse_args()
     jobs = args.jobs or build_workers()
     args.sram = None
@@ -242,7 +244,7 @@ def main():
     if not args.reuse_sources:
         generate_overrides(job, scratch, logs)
     compile_guest(job, scratch, args.compiler.resolve(), args.headers.resolve(), jobs,
-                  "-O0" if args.unoptimized else "-O1")
+                  "-O0" if args.unoptimized else "-O1", args.cpu_target)
     shutil.copyfile(args.host, scratch / "v6-practice-records.exe")
     report("ready")
 

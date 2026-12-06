@@ -19,6 +19,9 @@ from typing import NamedTuple
 
 APP = Path(__file__).resolve().parent
 TOOLS = APP / "tools"
+CPU_TARGET_FILE = Path("cpu-target.txt")
+CPU_TARGET = (APP / CPU_TARGET_FILE).read_text(encoding="ascii").strip() if (APP / CPU_TARGET_FILE).is_file() else "avx2"
+CPU_FEATURE, CPU_REQUIREMENT = {"avx2": (40, "AVX2"), "sse41": (37, "SSE4.1")}[CPU_TARGET]
 sys.path.insert(0, str(APP / "outputs/vpn3-prototype"))
 from discover_dump import find_dump
 
@@ -37,6 +40,7 @@ LAUNCHER_FILES = (
     Path("tools/vpn3-host.exe"),
     Path("outputs/vpn3-prototype/vampire_night_sound_test.py"),
     Path("outputs/vpn3-prototype/d3d11-shader-cache.zip"),
+    CPU_TARGET_FILE,
     Path("setup.pyw"),
     LAUNCHER.relative_to(APP),
 )
@@ -143,13 +147,24 @@ def format_duration(seconds):
     return f"{minutes} min {seconds} sec" if seconds else f"{minutes} min"
 
 
+def default_home():
+    base = Path(os.environ["LOCALAPPDATA"]) / "Vampire Night Export"
+    return base / "SSE4.1 Test" if CPU_TARGET == "sse41" else base
+
+
 def home_path():
-    return Path(os.environ.get("VPN3_PORTABLE_HOME", Path(os.environ["LOCALAPPDATA"]) / "Vampire Night Export"))
+    home = Path(os.environ.get("VPN3_PORTABLE_HOME", default_home()))
+    # The bootstrap supplies the standard path when no override is given.
+    if home == Path(os.environ["LOCALAPPDATA"]) / "Vampire Night Export":
+        return default_home()
+    return home
 
 
 def initial_install_folder(home):
-    default_home = (Path(os.environ["LOCALAPPDATA"]) / "Vampire Night Export").resolve()
-    return Path.home() / "Games" / "Vampire Night Recomp" if home == default_home else home / "Installed Game"
+    if home != default_home().resolve():
+        return home / "Installed Game"
+    name = "Vampire Night Recomp (SSE4.1 Test)" if CPU_TARGET == "sse41" else "Vampire Night Recomp"
+    return Path.home() / "Games" / name
 
 
 @contextmanager
@@ -172,6 +187,8 @@ def active_game(home):
     try:
         state = json.loads(receipt.read_text(encoding="utf-8"))
         name = state["directory"]
+        if state.get("cpu_target", "avx2") != CPU_TARGET:
+            return None
         if state["format"] != 1 or not name.startswith("game-") or Path(name).name != name:
             return None
         work = home / name / "work"
@@ -228,12 +245,13 @@ def import_game(home, paths, progress):
         # A concurrent setup may have finished while the file chooser was open.
         if installed := active_game(home):
             return installed
-        if not ctypes.windll.kernel32.IsProcessorFeaturePresent(40):
-            raise RuntimeError("This release requires an x64 processor with AVX2 support.")
+        if not ctypes.windll.kernel32.IsProcessorFeaturePresent(CPU_FEATURE):
+            raise RuntimeError(f"This release requires an x64 processor with {CPU_REQUIREMENT} support.")
         started = time.monotonic()
         stage = Path(tempfile.mkdtemp(prefix="game-", dir=home))
         work = stage / "work"
-        arguments = [argument for item in FILES for argument in (f"--{item.key}", str(paths[item.key]))]
+        arguments = ["--cpu-target", CPU_TARGET]
+        arguments.extend(argument for item in FILES for argument in (f"--{item.key}", str(paths[item.key])))
         log_path = home / "setup.log"
         with log_path.open("w", encoding="utf-8") as log:
             with subprocess.Popen([PYTHON, "-B", IMPORTER, *arguments], cwd=APP, env=environment(home, work),
@@ -246,7 +264,7 @@ def import_game(home, paths, progress):
                 if child.wait():
                     raise RuntimeError(f"The game could not be prepared. See {log_path} for details.")
         temporary = home / "game.json.pending"
-        temporary.write_text(json.dumps({"format": 1, "directory": stage.name,
+        temporary.write_text(json.dumps({"format": 1, "directory": stage.name, "cpu_target": CPU_TARGET,
                                          "setup_seconds": round(time.monotonic() - started, 1)}) + "\n",
                              encoding="utf-8")
         temporary.replace(home / "game.json")
@@ -338,6 +356,7 @@ def install_game(home, destination, paths, progress):
             runtime = data / "launcher"
             for name in ("python", "outputs", "tools/deps"):
                 shutil.copytree(APP / name, runtime / name, dirs_exist_ok=True)
+            shutil.copyfile(APP / CPU_TARGET_FILE, runtime / CPU_TARGET_FILE)
             shutil.copyfile(APP / "setup.pyw", runtime / "setup.pyw")
             shutil.copyfile(TOOLS / "vpn3-host.exe", runtime / "tools/vpn3-host.exe")
             publish_launcher(APP / "direct-play.exe", destination / DIRECT_EXECUTABLE, data)

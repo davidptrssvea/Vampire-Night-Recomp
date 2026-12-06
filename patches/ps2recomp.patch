@@ -10506,3 +10506,29 @@ index 0000000..5dc58c6
 +    std::jthread worker;
 +};
 +}
+diff --git a/ps2xRuntime/cmake/ReleaseMode.cmake b/ps2xRuntime/cmake/ReleaseMode.cmake
+--- a/ps2xRuntime/cmake/ReleaseMode.cmake
++++ b/ps2xRuntime/cmake/ReleaseMode.cmake
+@@ -1,4 +1,6 @@
+ include(CheckIPOSupported)
++
++option(PS2X_WINDOWS_AVX2 "Target AVX2 in the Windows release build" ON)
+
+ option(PS2X_ENABLE_LTO "Link Release targets with interprocedural optimization" ON)
+
+@@ -19,11 +21,14 @@
+                 /Zc:inline # remove unreferenced inline
+                 /fp:fast # fast math (graphics friendly)
+                 /DNDEBUG
+-                /arch:AVX2 # Advanced Vector Extensions 2
+                 /GS- # Disable Buffer Security Check (faster)
+                 /Qspectre- # Disable Spectre mitigations (faster)
+             >
+         )
++
++        if(PS2X_WINDOWS_AVX2)
++            target_compile_options(${TargetName} PRIVATE $<$<CONFIG:Release>:/arch:AVX2>)
++        endif()
+
+         if(TARGET ${TargetName})
+             target_link_options(${TargetName} PRIVATE

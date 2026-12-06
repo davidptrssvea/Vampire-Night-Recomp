@@ -1,5 +1,6 @@
 """Build the reusable Windows engine. This build takes no game files."""
 
+import argparse
 from pathlib import Path
 import re
 import shutil
@@ -11,7 +12,7 @@ PORTABLE = work.parent / "outputs/vpn3-prototype/portable"
 OUTPUT = work / "vpn3-portable" / "host"
 
 
-def build_host():
+def build_host(cpu_target):
     OUTPUT.mkdir(parents=True, exist_ok=True)
     deps = tools / "deps"
     runtime = source / "ps2xRuntime"
@@ -22,7 +23,8 @@ def build_host():
     compiler = msvc / "bin/Hostx64/x64/cl.exe"
     linker = compiler.with_name("link.exe")
     resource_compiler = sdk / "bin" / sdk_version / "x64/rc.exe"
-    base = [compiler, "/nologo", "/std:c++20", "/utf-8", "/EHsc", "/MD", "/arch:AVX2",
+    arch_flags = ("/arch:AVX2",) if cpu_target == "avx2" else ()
+    base = [compiler, "/nologo", "/std:c++20", "/utf-8", "/EHsc", "/MD", *arch_flags,
             "/O2", "/Ob2", "/Oi", "/GL", "/Gy", "/Gw", "/DNDEBUG", *(f"/I{path}" for path in includes)]
     runtime_flags = ("/DGRAPHICS_API_OPENGL_33", "/DPLATFORM_DESKTOP", "/DPS2X_ENABLE_IOP_RPC_TRACE=1",
                      "/DPS2X_HAS_FFMPEG=0", "/DPS2_RUNTIME_LOGS=1", "/DPS2X_HAVE_KZGS=1",
@@ -45,7 +47,7 @@ def build_host():
                      "d3d11.lib", "d3d12.lib", "dxgi.lib", "d3dcompiler.lib", "dxguid.lib", "pathcch.lib",
                      "shlwapi.lib", "dwmapi.lib", "PowrProf.lib", "OneCore.lib", "comsuppw.lib", "delayimp.lib",
                      "opengl32.lib", "glu32.lib", "winmm.lib", "user32.lib", "gdi32.lib", "shell32.lib",
-                     "ole32.lib", "oleaut32.lib", "advapi32.lib")
+                     "ole32.lib", "oleaut32.lib", "advapi32.lib", "ws2_32.lib", "comctl32.lib")
         delay = [f"/DELAYLOAD:{dll}.dll" for dll in ("zstd", "libpng16", "libwebp", "jpeg62", "dxcompiler")]
         run([linker, "/NOLOGO", "/LTCG", "/OUT:vpn3-host.exe", *delay,
              "host-main.obj", "portable-main.obj", "portable-runtime.obj", "portable-raw-mouse.obj", "host-icon.res",
@@ -94,5 +96,8 @@ def write_guest_headers(destination):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cpu-target", choices=("avx2", "sse41"), default="avx2")
+    args = parser.parse_args()
     write_guest_headers(OUTPUT / "guest-include")
-    print(build_host())
+    print(build_host(args.cpu_target))

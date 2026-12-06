@@ -6,7 +6,7 @@ An unofficial Windows recompilation of the Namco System 246 arcade version of **
 
 ## What you need
 
-Windows 10 or 11 x64, an AVX2-capable CPU, a Direct3D 11 graphics device, and a few gigabytes of free space. Supply these three files from your own arcade dump.
+The standard Windows installer uses Windows 10 or 11 x64, an AVX2-capable CPU, and a Direct3D 11 graphics device. The separate SSE4.1 test installer targets older x64 CPUs with SSE4.1. Allow a few gigabytes of free space and supply these three files from your own arcade dump.
 
 | Setup field | Required file | Example |
 | --- | --- | --- |

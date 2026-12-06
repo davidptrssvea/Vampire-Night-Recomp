@@ -97,7 +97,8 @@ def graphics_dependencies(graphics_deps, destination):
     ready.write_text(GRAPHICS_SHA256 + "\n", encoding="ascii")
 
 
-def prepare_tools(graphics_deps, job, logs):
+def prepare_tools(graphics_deps, job, logs, *, cpu_target="avx2"):
+    gs_isa = "SSE4" if cpu_target == "sse41" else "AVX2"
     deps = tools / "deps"
     destination = deps / "kzgs-deps/deps"
     graphics_dependencies(graphics_deps, destination)
@@ -118,13 +119,14 @@ def prepare_tools(graphics_deps, job, logs):
     killzone = deps / "killzone-recomp-ref/ext"
     kzgs, kzvu = deps / "kzgs-vpn3-build", deps / "kzvu-vpn3-build"
     configure(killzone / "kzgs", kzgs, ("kzgs",), f"-DKZGS_PCSX2_DIR={pcsx2}",
-              f"-DKZGS_DEPS_DIR={destination}", "-DKZGS_BUILD_TEST=OFF", "-DKZGS_BUILD_TOOLS=OFF")
-    configure(killzone / "kzvu", kzvu, ("kzvu",), f"-DKZVU_PCSX2_DIR={pcsx2}", "-DKZVU_BUILD_TEST=OFF")
+              f"-DKZGS_DEPS_DIR={destination}", f"-DKZGS_ISA={gs_isa}", "-DKZGS_BUILD_TEST=OFF", "-DKZGS_BUILD_TOOLS=OFF")
+    configure(killzone / "kzvu", kzvu, ("kzvu",), f"-DKZVU_PCSX2_DIR={pcsx2}", "-DKZVU_BUILD_TEST=OFF", "-DKZ_ARCH_FLAG=")
     configure(tools / "libchdr-ref", tools / "libchdr-ref-build", ("chdr",),
               "-DBUILD_SHARED_LIBS=ON", "-DCHDR_WANT_TESTS=OFF")
     configure(source, build, ("ps2_analyzer", "ps2_recomp", "ps2_runtime"),
               "-DPS2X_BUILD_RUNTIME=ON", "-DPS2X_BUILD_STUDIO=OFF", "-DPS2X_BUILD_TEST=OFF",
               "-DPS2X_IOP_BUILD_TESTS=OFF", "-DPS2X_ENABLE_DEBUG_UI=OFF", "-DPS2X_ENABLE_FFMPEG=OFF",
+              "-DPS2X_WINDOWS_AVX2=" + ("ON" if cpu_target == "avx2" else "OFF"),
               f"-DFETCHCONTENT_BASE_DIR={deps}", f"-DPS2X_KZGS_INCLUDE={killzone / 'kzgs/include'}",
               f"-DPS2X_KZGS_LIBRARY={kzgs / 'kzgs.lib'}", f"-DPS2X_KZGS_DEPS={destination}",
               f"-DPS2X_KZVU_INCLUDE={killzone / 'kzvu/include'}", f"-DPS2X_KZVU_LIBRARY={kzvu / 'kzvu.lib'}")
@@ -200,6 +202,8 @@ def main():
     parser.add_argument("--sram", type=Path)
     parser.add_argument("--graphics-deps", type=Path, help="Use already extracted PCSX2 Windows dependencies")
     parser.add_argument("--reuse-toolchain", action="store_true", help="Use a toolchain already built for this release")
+    parser.add_argument("--portable-toolchain", choices=("avx2", "sse41"),
+                        help="Build only the tools and libraries for the given portable CPU target")
     parser.add_argument("--reuse-game-data", action="store_true", help="Reuse a previously staged and translated build")
     args = parser.parse_args()
     if not args.reuse_toolchain:
@@ -219,7 +223,10 @@ def main():
              "--work-dir", job, "--stage-card"], logs / "prepare_vpn3.log")
     if not args.reuse_toolchain:
         print("Building the Windows toolchain", flush=True)
-        prepare_tools(args.graphics_deps.resolve() if args.graphics_deps else None, job, logs)
+        prepare_tools(args.graphics_deps.resolve() if args.graphics_deps else None, job, logs,
+                      cpu_target=args.portable_toolchain or "avx2")
+    if args.portable_toolchain:
+        return
     if not args.reuse_game_data:
         print("Importing and translating your arcade dump", flush=True)
         stage(args, job, logs)

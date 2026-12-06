@@ -24,6 +24,10 @@ The setup verifies the SHA-256 of the downloaded [PCSX2 Windows dependencies](ht
 
 Open **Start-Vampire-Night.cmd** after the build completes. The launcher includes **Sound Test**, **Ranking** and **Chapter Practice**. By default, **5** inserts a coin, **Enter** starts, **left click** shoots, **right click** reloads and **Esc** opens the pause menu. The launcher stores settings and scores under `outputs`.
 
+## SSE4.1 compatibility test
+
+For the portable test installer, prepare a separate toolchain workspace using the Windows build command above with `--portable-toolchain sse41`. Then run `python -B work\build_vpn3_portable_host.py --cpu-target sse41` followed by `python -B work\package_vpn3_portable.py --cpu-target sse41`. This selects the SSE4 renderer and builds the runtime and CPU tools without the AVX2 target. The test installer compiles the arcade game with SSE4.1.
+
 ## Components and source
 
 The patches directory accompanies the pinned versions of [PS2Recomp](https://github.com/ran-j/PS2Recomp/tree/ccc1655f4fe015b1615eb1a5d63e15acf6d69561), [KillzoneRecomp](https://github.com/drakolordx7/KillzoneRecomp/tree/23bcab5777f8192a96552f5013057a2730b80c27) and [PCSX2](https://github.com/PCSX2/pcsx2/tree/646df006a4688063e56c0826e7ea4b8bb0c112c4). The disc importer uses [libchdr](https://github.com/rtissera/libchdr/tree/72db197125ab29f1ef3bec4066884ec0e10851c8). See `licenses` for their license texts.
