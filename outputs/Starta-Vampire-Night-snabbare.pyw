@@ -3,13 +3,16 @@
 import argparse
 import ctypes
 import json
+import msvcrt
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import webbrowser
+from zipfile import BadZipFile, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vpn3-prototype"))
 from windows_cpu_sets import select_performance_cores
@@ -946,6 +949,37 @@ def game_settings_environment(settings, launch_practice):
     return env
 
 
+def seed_shader_cache(cache, archive):
+    if not archive.is_file():
+        return
+    empty_sizes = {"d3d_shaders_sm50.idx": 4, "d3d_shaders_sm50.bin": 0}
+    try:
+        # Publish the index and bytecode together before another launcher starts the game.
+        with cache.with_suffix(".lock").open("a+b") as lock:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            if cache.is_symlink() or cache.is_junction():
+                return
+            entries = tuple(cache.iterdir()) if cache.exists() else ()
+            if any(path.name not in empty_sizes or path.is_symlink() or not path.is_file()
+                   or path.stat().st_size > empty_sizes[path.name] for path in entries):
+                return
+
+            with tempfile.TemporaryDirectory(prefix=".shader-cache-", dir=cache.parent) as temporary:
+                staged = Path(temporary)
+                with ZipFile(archive) as source:
+                    for name in empty_sizes:
+                        with source.open(name) as packed, (staged / name).open("wb") as unpacked:
+                            shutil.copyfileobj(packed, unpacked)
+                for path in entries:
+                    path.unlink()
+                if cache.exists():
+                    cache.rmdir()
+                staged.rename(cache)
+    except (OSError, BadZipFile, KeyError):
+        # The renderer can compile shaders normally if the bundled cache is unavailable.
+        pass
+
+
 def run_game(command, directory, env, settings, launch_practice, settings_path, pause_path, *, wait_for_exit=False):
     with (directory / "play-d3d11.log").open("wb") as log:
         while True:
@@ -1061,6 +1095,7 @@ def main():
     if launch_practice or all(getattr(options, key) is None for key in setting_overrides):
         env["VPN3_PAUSE_SETTINGS"] = str(pause_path)
     shader_cache = work / "vpn3-d3d11-shader-cache"
+    seed_shader_cache(shader_cache, Path(__file__).resolve().parent / "vpn3-prototype/d3d11-shader-cache.zip")
     shader_cache.mkdir(exist_ok=True)
     env["PS2X_KZGS_CACHE"] = str(shader_cache)
     env["PATH"] = str(dependency_bin) + os.pathsep + env.get("PATH", "")

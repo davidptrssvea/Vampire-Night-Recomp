@@ -27,6 +27,8 @@ The installer reads `vnight.zip` directly and combines `vpn3verb.ic002` with `vp
 
 Keep the `.vpn3` folder next to the executables. It contains the local game and profile.
 
+The Windows installer includes a precompiled Direct3D 11 shader cache. The launcher loads it into an empty cache on game startup. The renderer compiles any additional shaders as they are needed.
+
 Default mouse and keyboard controls are **left click** to shoot, **right click** or an off-screen shot to reload, **5** for coins, **Enter** to join, **Esc** for the pause menu, **F11** for fullscreen and **F12** for screenshots.
 
 To update an existing installation, select its folder under **Install location** and click **Set Up Game**, or use **Update Launchers** on the installer completion screen. This reuses the locally built game and its profile.

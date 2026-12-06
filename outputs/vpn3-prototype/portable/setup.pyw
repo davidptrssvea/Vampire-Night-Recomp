@@ -36,6 +36,7 @@ LOCATION_FILE = "installation.json"
 LAUNCHER_FILES = (
     Path("tools/vpn3-host.exe"),
     Path("outputs/vpn3-prototype/vampire_night_sound_test.py"),
+    Path("outputs/vpn3-prototype/d3d11-shader-cache.zip"),
     Path("setup.pyw"),
     LAUNCHER.relative_to(APP),
 )

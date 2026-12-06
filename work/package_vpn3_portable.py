@@ -121,7 +121,7 @@ def main():
         archive.write(ROOT / "outputs/Starta-Vampire-Night-snabbare.pyw", "outputs/Starta-Vampire-Night-snabbare.pyw")
         for name in ("windows_cpu_sets.py", "vampire_night_sound_test.py", "prepare_vpn3.py", "stage_vpn3_cd.py",
                      "stage_vpn3_iop.py", "map_vpn3.py", "run_vpn3_probe.py", "discover_dump.py",
-                     "vampire-night-icon.ico", "vampire-night-icon.png"):
+                     "vampire-night-icon.ico", "vampire-night-icon.png", "d3d11-shader-cache.zip"):
             archive.write(PROTOTYPE / name, f"outputs/vpn3-prototype/{name}")
         for name in SCRIPTS:
             archive.write(work / name, f"work/{name}")

@@ -20,7 +20,7 @@ UPSTREAM = WORK / "ps2recomp-upstream"
 PROTOTYPE_FILES = (
     "CMakeLists.txt", "aim.h", "aim_probe.cpp", "boot_probe.cpp", "prepare_vpn3.py", "map_vpn3.py",
     "stage_vpn3_cd.py", "stage_vpn3_iop.py", "run_vpn3_probe.py", "vampire_night_sound_test.py", "windows_cpu_sets.py",
-    "discover_dump.py", "vampire-night-icon.ico", "vampire-night-icon.png",
+    "discover_dump.py", "vampire-night-icon.ico", "vampire-night-icon.png", "d3d11-shader-cache.zip",
 )
 BUILD_FILES = (
     "build_vpn3_windows_release.py", "build_vpn3_tools.py", "relink_vpn3_probe.py", "run_vpn3_timing_probe.py",
