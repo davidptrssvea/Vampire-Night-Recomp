@@ -189,7 +189,7 @@ def save_settings_file(path, settings):
 
 def load_settings(path, pause_path=None, *, baseline=None):
     settings = {"resolution": "original", "aspect": "4:3", "aa": "off", "af": 0, "sight": "standard", "crt": "off",
-                "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "player_mode": 0,
+                "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "low_latency": False, "player_mode": 0,
                 "difficulty": "E", "practice_chapter": 1, "practice_entry": "start", "p2_sight": "red-square",
                 "direct_fullscreen": False, "vsync": False, "cabinet_outputs": False}
     settings.update({key: code for key, _, code in BINDINGS})
@@ -241,7 +241,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
             pass
     choices = {"resolution": dict(RESOLUTIONS), "aspect": dict(ASPECT_RATIOS), "aa": dict(AA_MODES), "af": AF_LEVELS,
                "sight": dict(SIGHTS), "border": dict(BORDERS), "raw_mouse": (False, True),
-               "free_play": (False, True), "crt": dict(CRT_MODES), "show_fps": (False, True),
+               "free_play": (False, True), "crt": dict(CRT_MODES), "show_fps": (False, True), "low_latency": (False, True),
                "player_mode": range(len(PLAYER_MODES)), "difficulty": dict(DIFFICULTY_PRESETS),
                "practice_chapter": dict(PRACTICE_CHAPTERS), "p2_sight": dict(SIGHTS),
                "direct_fullscreen": (False, True), "vsync": (False, True),
@@ -588,6 +588,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     body_font = launcher_theme(window)
     raw_mouse = tk.BooleanVar(value=settings["raw_mouse"])
     free_play = tk.BooleanVar(value=settings["free_play"])
+    low_latency = tk.BooleanVar(value=settings["low_latency"])
     show_fps = tk.BooleanVar(value=settings["show_fps"])
     vsync = tk.BooleanVar(value=settings["vsync"])
     direct_fullscreen = tk.BooleanVar(value=settings["direct_fullscreen"])
@@ -620,7 +621,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                       p2_sight=SIGHTS[p2_sight.current()][0],
                       crt=CRT_MODES[crt.current()][0],
                       difficulty=DIFFICULTY_PRESETS[difficulty.current()][0],
-                      raw_mouse=raw_mouse.get(), free_play=free_play.get(), show_fps=show_fps.get(), vsync=vsync.get(),
+                      raw_mouse=raw_mouse.get(), free_play=free_play.get(), show_fps=show_fps.get(), low_latency=low_latency.get(), vsync=vsync.get(),
                       direct_fullscreen=direct_fullscreen.get(), cabinet_outputs=cabinet_outputs.get(),
                       player_mode=player_mode.current(), practice_chapter=chapter,
                       practice_entry=practice_entries(chapter)[practice_entry.current()][0],
@@ -723,6 +724,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         row=6, column=1, sticky="w", pady=("5p", 0))
     ttk.Checkbutton(graphics, text="Start Direct Play in fullscreen", variable=direct_fullscreen,
                     command=lambda: save_startup_option("direct_fullscreen", direct_fullscreen)).grid(row=7, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(graphics, text="Low Latency Mode", variable=low_latency).grid(row=8, column=0, sticky="w", pady=("5p", 0))
     difficulty = select_option(gameplay, 0, "difficulty", "Difficulty", DIFFICULTY_PRESETS, width=32)
     ttk.Label(gameplay,
               text="HP changes apply to the starting health of zombies, vampires, and villagers. "
@@ -928,7 +930,7 @@ def game_settings_environment(settings, launch_practice):
     env = dict(VPN3_RESOLUTION=settings["resolution"], VPN3_ASPECT_RATIO=settings["aspect"],
                VPN3_DIFFICULTY=settings["difficulty"], VPN3_AA=settings["aa"],
                VPN3_AF=str(settings["af"]), VPN3_SIGHT=settings["sight"], VPN3_P2_SIGHT=settings["p2_sight"],
-               VPN3_CRT=settings["crt"], VPN3_SHOW_FPS=str(int(settings["show_fps"])),
+               VPN3_CRT=settings["crt"], VPN3_LATENCY=str(int(settings["low_latency"])), VPN3_SHOW_FPS=str(int(settings["show_fps"])),
                VPN3_PLAYER_MODE=str(settings["player_mode"]), VPN3_SINDEN_BORDER=str(settings["border"]),
                VPN3_VSYNC=str(int(settings["vsync"])))
     env.update({f"VPN3_BIND_{key.upper()}": str(settings[key]) for key, _, _ in BINDINGS})
