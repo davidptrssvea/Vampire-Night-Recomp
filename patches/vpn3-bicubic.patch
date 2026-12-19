@@ -1,0 +1,69 @@
+diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
+--- a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
++++ b/pcsx2/GS/Renderers/DX11/GSDevice11.cpp
+@@ -273,9 +273,41 @@
+ 			return false;
+ 	}
+ 
++    // Four paired bilinear taps implement a separable cubic B-spline on the
++    // resolved picture. Keep the CRT's glow taps and the UI independent.
++    const char* interpolation = std::getenv("VPN3_BICUBIC");
++    const bool bicubic = interpolation && *interpolation == '1';
++    const auto setCubic = [](std::string& code, const char* start, const char* sample, const char* replacement) {
++        const auto fn = code.find(start);
++        const auto call = code.find(sample, fn);
++        if (fn == std::string::npos || call == std::string::npos)
++            return false;
++        code.replace(call, std::strlen(sample), replacement);
++        code.insert(fn, R"HLSL(
++float4 vnCubic(Texture2D tex, SamplerState smp, float2 uv, float2 size, float2 lo, float2 hi)
++{
++    float2 pos = uv * size - 0.5;
++    float2 f = frac(pos);
++    float2 g = 1.0 - f;
++    float2 w0 = g*g*g / 6.0;
++    float2 w1 = (4.0 - 6.0*f*f + 3.0*f*f*f) / 6.0;
++    float2 w3 = f*f*f / 6.0;
++    float2 left = w0 + w1;
++    float2 a = clamp((floor(pos) - 0.5 + w1/left) / size, lo, hi);
++    float2 b = clamp((floor(pos) + 1.5 + w3/(1.0-left)) / size, lo, hi);
++    float4 top = lerp(tex.SampleLevel(smp,float2(b.x,a.y),0), tex.SampleLevel(smp,a,0),left.x);
++    float4 bottom = lerp(tex.SampleLevel(smp,b,0), tex.SampleLevel(smp,float2(a.x,b.y),0),left.x);
++    return lerp(bottom,top,left.y);
++}
++)HLSL");
++        return true;
++    };
+ 	shader = ReadShaderSource("shaders/dx11/present.fx");
+ 	if (!shader.has_value())
+ 		return false;
++    if (bicubic && !setCubic(*shader, "float4 sample_c(", "Texture.Sample(TextureSampler, uv)",
++        "vnCubic(Texture, TextureSampler, uv, u_source_resolution, u_source_rect.xy + 0.5*u_rcp_source_resolution, u_source_rect.zw - 0.5*u_rcp_source_resolution)"))
++        return false;
+ 	if (!m_shader_cache.GetVertexShaderAndInputLayout(m_dev.get(), m_present.vs.put(), m_present.il.put(),
+ 			il_convert, std::size(il_convert), *shader, nullptr, "vs_main"))
+ 	{
+@@ -283,8 +315,11 @@
+ 	}
+ 
+ #ifdef KZGS_VPN3_CRT
+-	if (const auto crt = ReadShaderSource("shaders/dx11/arcade-crt.fx"))
+-	{
++	if (auto crt = ReadShaderSource("shaders/dx11/arcade-crt.fx"))
++	{
++        if (bicubic)
++            setCubic(*crt, "float3 linear_sample(", "float3 core = linear_sample(tex, low, high);",
++                "float3 core = vnCubic(game_image,linear_clamp,tex,source_resolution,low,high).rgb; core *= core;");
+ 		static_assert(std::tuple_size_v<decltype(m_present.arcade_crt)> + 1 == vpn3::crtProfiles.size());
+ 		for (size_t i = 1; i < vpn3::crtProfiles.size(); ++i)
+ 		{
+@@ -1786,7 +1821,8 @@
+ 	// ps
+ 
+ 	PSSetShaderResource(TEXTURE_TEXTURE, sTex);
+-	PSSetSamplerState(filter == Biln ? m_convert.ln.get() : m_convert.pt.get());
++	static const bool cubic = [] { const char* v = std::getenv("VPN3_BICUBIC"); return v && *v == '1'; }();
++    PSSetSamplerState((cubic || filter == Biln) ? m_convert.ln.get() : m_convert.pt.get());
+ 	ID3D11PixelShader* pixel_shader = m_present.ps[static_cast<u32>(shader)].get();
+ #ifdef KZGS_VPN3_CRT
+ 	const int crt = vpn3::arcadeCrtSetting().load(std::memory_order_relaxed);

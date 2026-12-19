@@ -10,13 +10,17 @@ Windows 10 or 11 x64, an AVX2-capable CPU, a Direct3D 11 graphics device, and a 
 
 | Setup field | Required file | Example |
 | --- | --- | --- |
-| **VPN3 dongle** | Vampire Night **VPN3 Ver.B Export** dongle image (`.ps2` or `.bin`), or the split dongle in `vnight.zip` | `NM00003 VPN3, Ver.B.ps2` or `vnight.zip` |
+| **Arcade dongle** | Vampire Night **VPN3 Ver.B Export** dongle image (`.ps2` or `.bin`), or the split dongle in `vnight.zip` | `NM00003 VPN3, Ver.B.ps2` or `vnight.zip` |
 | **Arcade disc** | Vampire Night **NM00003 arcade CD-ROM** in CHD v5 format (`.chd`) | `NM00003 VPN1 CD0 (CD-ROM).chd` |
 | **System 246 BIOS** | An unpacked System 246 BIOS ROM (`.7d`, `.8g`, `.bin` or `.rom`) | `r27v1602f.7d` or `r27v1602f.8g` |
 
 File names can vary. The **VPN1** label on the arcade disc is expected with the **VPN3** dongle. If the BIOS comes in a ZIP, extract the ROM first. The installer contains the toolchain. You supply the dongle, disc and BIOS.
 
 The installer reads `vnight.zip` directly and combines `vpn3verb.ic002` with `vpn3verb_spr.ic002` during import.
+
+**Experimental VPN2 Ver.B import (Windows v0.1.9).** Open **Manual file selection**, choose your VPN2 card image and install to a new folder. Folder discovery and `vnight.zip` still use VPN3. Updating launchers keeps the original game revision. Both revisions use the same arcade disc. No Spanish language selector was found in the tested VPN2 Game Options or Others screens.
+
+The [separate SSE4.1 test installer](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases/tag/windows-sse41-test-r1) is available for some older CPUs without AVX2. It predates the latest stable features.
 
 ## Install and play
 
@@ -52,6 +56,14 @@ On first setup, the recompiler translates the arcade game's MIPS CPU code into C
 - **Audio and information.** Separate master, music, voice and effects levels. Game Info covers controls and scoring. Sound Test plays original music, dialogue and named sound effects from your dump through Windows audio.
 - **In-game settings.** The pause menu provides live controls, display and sound settings, plus **Quit Game**.
 
+## Additional launcher settings
+
+- **Display → Bicubic smoothing** applies a cubic B-spline filter to the final game picture, including text and sprites. It can soften the entire scene. The launcher and pause menu are unaffected.
+- **Display → Single-field display** uses bob deinterlacing. Try it for title-screen flicker. It can reduce vertical detail during gameplay.
+- **Display → Low Latency Mode** samples aim and trigger closer to shot processing for both players. The measured two-tick reduction is internal to the game. Device and screen latency still apply.
+- **Gameplay → Infinite Ammo / Infinite Lives** replenishes both players during play. Either option disables saving arcade and practice records for that session, including Direct Play. Turn both off for ranked play.
+- **Gameplay → Arcade Test Menu** starts the original menu in a temporary session. Use Up, Down, Enter and F2 (Service). Quit the game to leave the test session. Operator changes are discarded and the session has no access to the saved rankings.
+
 ## Cabinet setup
 
 1. Set your preferences in **Vampire Night Recomp.exe**. Enable **Display → Start Direct Play in fullscreen** for borderless fullscreen. Enable **Gameplay → Free Play** if you prefer to play without credits.
@@ -63,6 +75,8 @@ For recoil and start button lamps on Windows, enable **Gameplay → MAME network
 For mouse and controller co-op, select **Mouse + Controller**. For two controllers, use **Automatic**. Open **Controls → Player 2** for the second player's bindings. Dual-gun routing has been tested with simulated devices. Feedback from physical two-gun setups is welcome.
 
 For solo play with other devices plugged in, choose **Controls → Player input → Single Player (Player 2 Off)**. Turn on **VSync** under **Display** to reduce tearing. Use **Choose PNG…** under either player's controls to import a transparent crosshair up to 512 × 512 pixels. The center of the image is the aiming point. The size setting applies to every style. Thickness applies to the built-in sights.
+
+When a TCP client connects it receives `mame_start = vnight` and the current output values. For each of `P1_` and `P2_`, **Ammo** and **Life** are counts. **Damaged**, **Reload** and **Death** are 100 ms pulses. For example, listen for `P1_Ammo` and `P2_Reload`. Recoil and start lamp names are unchanged.
 
 ## Source and credits
 

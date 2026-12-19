@@ -51,8 +51,8 @@ class DumpFile(NamedTuple):
 
 
 FILES = (
-    DumpFile("dongle", "VPN3 dongle", ("Dongle images and archives", "*.ps2 *.bin *.zip"),
-             "Vampire Night Export VPN3 Ver.B image (.ps2 or .bin), or a vnight.zip containing both dongle parts.",
+    DumpFile("dongle", "Arcade dongle", ("Dongle images and archives", "*.ps2 *.bin *.zip"),
+             "VPN3 Ver.B (.ps2, .bin or vnight.zip). Select VPN2 Ver.B manually for experimental support.",
              "NM00003 VPN3, Ver.B.ps2 or vnight.zip"),
     DumpFile("disc", "Arcade disc", ("CHD disc images", "*.chd"),
              "Vampire Night NM00003 arcade CD-ROM in CHD v5 format (.chd). The disc name may include VPN1.",

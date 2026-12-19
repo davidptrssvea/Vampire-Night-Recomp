@@ -191,7 +191,8 @@ def load_settings(path, pause_path=None, *, baseline=None):
     settings = {"resolution": "original", "aspect": "4:3", "aa": "off", "af": 0, "sight": "standard", "crt": "off",
                 "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "low_latency": False, "player_mode": 0,
                 "difficulty": "E", "practice_chapter": 1, "practice_entry": "start", "p2_sight": "red-square",
-                "direct_fullscreen": False, "vsync": False, "cabinet_outputs": False}
+                "direct_fullscreen": False, "vsync": False, "cabinet_outputs": False,
+                "bicubic": False, "single_field": False, "infinite_lives": False, "infinite_ammo": False}
     settings.update({key: code for key, _, code in BINDINGS})
     settings.update({key: 0 for key, _, _ in P2_BINDINGS})
     settings.update({key: default for key, _, default, _ in VOLUMES})
@@ -245,7 +246,8 @@ def load_settings(path, pause_path=None, *, baseline=None):
                "player_mode": range(len(PLAYER_MODES)), "difficulty": dict(DIFFICULTY_PRESETS),
                "practice_chapter": dict(PRACTICE_CHAPTERS), "p2_sight": dict(SIGHTS),
                "direct_fullscreen": (False, True), "vsync": (False, True),
-               "cabinet_outputs": (False, True)}
+               "cabinet_outputs": (False, True), "bicubic": (False, True), "single_field": (False, True),
+               "infinite_lives": (False, True), "infinite_ammo": (False, True)}
     for key, allowed in choices.items():
         value = saved.get(key)
         if type(value) is type(settings[key]) and value in allowed:
@@ -592,6 +594,8 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     show_fps = tk.BooleanVar(value=settings["show_fps"])
     vsync = tk.BooleanVar(value=settings["vsync"])
     direct_fullscreen = tk.BooleanVar(value=settings["direct_fullscreen"])
+    options = {key: tk.BooleanVar(value=settings[key]) for key in
+               ("infinite_lives", "infinite_ammo", "bicubic", "single_field")}
     cabinet_outputs = tk.BooleanVar(value=settings["cabinet_outputs"])
     bindings = {key: settings[key] for key, _, _ in BINDINGS}
     binding_text = {key: tk.StringVar(value=KEY_NAMES[code]) for key, code in bindings.items()}
@@ -612,7 +616,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
             variable.set(not variable.get())
             messagebox.showerror("Vampire Night Export", str(error), parent=window)
 
-    def play():
+    def play(*, service=False):
         nonlocal choice
         chapter = PRACTICE_CHAPTERS[practice_chapter.current()][0]
         choice = dict(resolution=RESOLUTIONS[resolution.current()][0], aspect=ASPECT_RATIOS[aspect.current()][0],
@@ -625,7 +629,8 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                       direct_fullscreen=direct_fullscreen.get(), cabinet_outputs=cabinet_outputs.get(),
                       player_mode=player_mode.current(), practice_chapter=chapter,
                       practice_entry=practice_entries(chapter)[practice_entry.current()][0],
-                      launch_practice=tabs.select() == str(practice), **bindings)
+                      launch_practice=tabs.select() == str(practice), arcade_test=service, **bindings)
+        choice.update({key: variable.get() for key, variable in options.items()})
         choice.update({key: level.get() for key, level in levels.items()})
         choice.update({key: picker.current() for key, picker in p2_pickers.items()})
         for key, variable in sight_sizes.items():
@@ -725,6 +730,10 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     ttk.Checkbutton(graphics, text="Start Direct Play in fullscreen", variable=direct_fullscreen,
                     command=lambda: save_startup_option("direct_fullscreen", direct_fullscreen)).grid(row=7, column=0, columnspan=2, sticky="w", pady=("5p", 0))
     ttk.Checkbutton(graphics, text="Low Latency Mode", variable=low_latency).grid(row=8, column=0, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(graphics, text="Bicubic smoothing", variable=options["bicubic"]).grid(
+        row=8, column=1, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(graphics, text="Single-field display (try for title flicker)",
+                    variable=options["single_field"]).grid(row=9, column=0, columnspan=2, sticky="w", pady=("5p", 0))
     difficulty = select_option(gameplay, 0, "difficulty", "Difficulty", DIFFICULTY_PRESETS, width=32)
     ttk.Label(gameplay,
               text="HP changes apply to the starting health of zombies, vampires, and villagers. "
@@ -736,6 +745,17 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     ttk.Checkbutton(gameplay, text="MAME network outputs (TCP 8000)", variable=cabinet_outputs,
                     command=lambda: save_startup_option("cabinet_outputs", cabinet_outputs)).grid(
         row=3, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(gameplay, text="Infinite Ammo", variable=options["infinite_ammo"]).grid(
+        row=4, column=0, sticky="w", pady=("10p", 0))
+    ttk.Checkbutton(gameplay, text="Infinite Lives", variable=options["infinite_lives"]).grid(
+        row=4, column=1, sticky="w", pady=("10p", 0))
+    ttk.Label(gameplay, text="With either assist enabled, arcade and practice records are not saved.",
+              style="Muted.TLabel", wraplength="260p").grid(row=5, column=0, columnspan=2, sticky="w", pady=("4p", 0))
+    ttk.Button(gameplay, text="Arcade Test Menu", command=lambda: play(service=True)).grid(
+        row=6, column=0, columnspan=2, sticky="w", pady=("10p", 0))
+    ttk.Label(gameplay, text="Up / Down to select, Enter to confirm, F2 for Service. "
+              "Test changes are temporary. Quit to return to normal play.",
+              style="Muted.TLabel", wraplength="260p").grid(row=7, column=0, columnspan=2, sticky="w", pady=("4p", 0))
     practice_chapter = select_option(practice, 0, "practice_chapter", "Chapter", PRACTICE_CHAPTERS)
     practice_entry = select_option(practice, 1, "practice_entry", "Start at", practice_entries(settings["practice_chapter"]))
 
@@ -941,6 +961,10 @@ def game_settings_environment(settings, launch_practice):
     env.update({f"VPN3_{key.upper()}": settings[key] for key in CUSTOM_SIGHTS})
     if settings["raw_mouse"]:
         env["VPN3_RAW_MOUSE"] = "1"
+    for key, variable in (("bicubic", "VPN3_BICUBIC"), ("single_field", "VPN3_FIELD"),
+                          ("infinite_lives", "VPN3_INFINITE_LIVES"), ("infinite_ammo", "VPN3_INFINITE_AMMO")):
+        if settings.get(key):
+            env[variable] = "1"
     if settings["cabinet_outputs"]:
         env["VPN3_CABINET_OUTPUTS"] = "1"
     if settings["free_play"] or launch_practice:
@@ -1054,6 +1078,7 @@ def main():
         if settings["practice_entry"] not in dict(practice_entries(options.chapter)):
             parser.error("This practice entry is unavailable for the selected chapter")
     interactive = not (options.check or options.direct_play or options.resolution or launch_practice)
+    service = False
     if interactive:
         settings = choose_settings(settings, arcade_sram_path=arcade_sram_path,
                                    arcade_sram_seed_path=game / "arcade-boot/SRAM.bin",
@@ -1062,6 +1087,7 @@ def main():
         if settings is None:
             return
         launch_practice = settings.pop("launch_practice")
+        service = settings.pop("arcade_test")
 
     executable = tools / "vpn3-host.exe" if os.environ.get("VPN3_PORTABLE_BUILD") else run_directory / "v6-practice-records.exe"
     if not executable.is_file():
@@ -1090,10 +1116,13 @@ def main():
                VPN3_SCREENSHOT_DIR=str(output / "Vampire-Night-skarmbilder"))
     if options.direct_play and settings["direct_fullscreen"]:
         env["VPN3_START_FULLSCREEN"] = "1"
-    if launch_practice:
-        env["VPN3_PRACTICE_RECORDS"] = str(practice_records_path)
-    else:
-        env["VPN3_ARCADE_SRAM"] = str(arcade_sram_path)
+    if service:
+        env["VPN3_ARCADE_TEST"] = "1"
+    elif not (settings["infinite_ammo"] or settings["infinite_lives"]):
+        if launch_practice:
+            env["VPN3_PRACTICE_RECORDS"] = str(practice_records_path)
+        else:
+            env["VPN3_ARCADE_SRAM"] = str(arcade_sram_path)
     if launch_practice or all(getattr(options, key) is None for key in setting_overrides):
         env["VPN3_PAUSE_SETTINGS"] = str(pause_path)
     shader_cache = work / "vpn3-d3d11-shader-cache"

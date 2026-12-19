@@ -1,0 +1,13 @@
+diff --git a/ext/kzgs/src/kzgs.cpp b/ext/kzgs/src/kzgs.cpp
+--- a/ext/kzgs/src/kzgs.cpp
++++ b/ext/kzgs/src/kzgs.cpp
+@@ -322,6 +322,9 @@
+ 		o.DisableVertexShaderExpand = !cfg.vertexShaderExpand;
+ 		o.PCRTCAntiBlur = cfg.pcrtcAntiBlur;
+ 		o.InterlaceMode = static_cast<GSInterlaceMode>(std::clamp(cfg.interlaceMode, 0, static_cast<int>(GSInterlaceMode::Count) - 1));
++        // Single-field reconstruction avoids weaving in an obsolete frame.
++        if (const char* field = std::getenv("VPN3_FIELD"); field && *field == '1')
++            o.InterlaceMode = GSInterlaceMode::BobTFF;
+ 		for (int i = 0; i < 4; i++)
+ 			o.Crop[i] = std::max(cfg.crop[i], 0);
+ 		o.Adapter = cfg.useWarp ? std::string("Microsoft Basic Render Driver") : cfg.adapter;

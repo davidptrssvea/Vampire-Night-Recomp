@@ -7,12 +7,12 @@ import json
 import struct
 from pathlib import Path
 
-from prepare_vpn3 import EXPORT_ELF_SHA256, read_dongle
+from prepare_vpn3 import EXPORT_ELF_SHA256, VPN2_ELF_SHA256, read_dongle
 
 
 def describe(elf, card_files, work_dir):
-    if hashlib.sha256(elf).hexdigest() != EXPORT_ELF_SHA256:
-        raise ValueError("Unexpected Export executable")
+    if hashlib.sha256(elf).hexdigest() not in (EXPORT_ELF_SHA256, VPN2_ELF_SHA256):
+        raise ValueError("Unexpected Ver.B executable")
     (section_offset,) = struct.unpack_from("<I", elf, 0x20)
     entry_size, section_count, names_index = struct.unpack_from("<HHH", elf, 0x2e)
     sections = [struct.unpack_from("<10I", elf, section_offset + i * entry_size)

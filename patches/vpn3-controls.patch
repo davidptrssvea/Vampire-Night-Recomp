@@ -1,0 +1,270 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -495,6 +495,13 @@
+   auto g=guns[i];lateGuns[i].store((1ull<<63)|(uint64_t(g.buttons)<<32)|(uint64_t(g.x)<<16)|g.y);
+  }
+ }
++static std::atomic<uint16_t> vpn3ServiceButtons{0};
++static bool vpn3TestMenu()
++{
++    static const bool enabled = vpn3::setting("VPN3_ARCADE_TEST", 0, 0, 1) != 0;
++    return enabled;
++}
++
+ static constexpr uint16_t VPN3_TRIGGER = 0x0001u;
+ static constexpr uint16_t VPN3_SENSOR = 0x0200u;
+ static constexpr uint16_t VPN3_START = 0x8000u;
+@@ -2180,6 +2187,27 @@
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+     static const bool vpn3Arcade = std::getenv("VPN3_IOPRP_PROBE") != nullptr;
++    // OPTMOD dispatches exactly one menu handler per update. Merge cabinet
++    // selector and enter switches here, keeping gun input available for I/O tests.
++    if (vpn3Arcade && isCall && sourcePc >= 0x74A0E4u && sourcePc <= 0x74A1B4u &&
++        vpn3TestMenu() && (readVpn3Word(rdram, 0x3CC264u) & 0xFFFFu) == 13u)
++    {
++        static uint16_t previous = 0;
++        uint16_t buttons = vpn3ServiceButtons.load();
++        if (std::getenv("VPN3_HIDDEN_PROBE") && std::getenv("VPN3_MENU_PROBE"))
++        {
++            static unsigned age = 0;
++            ++age;
++            const bool others = *std::getenv("VPN3_MENU_PROBE") == '2';
++            buttons = age == 90 ? (others ? 0x2000 : 0x1000) : age == 140 ? 0x200 : 0;
++        }
++        const uint16_t pressed = buttons & ~previous;
++        previous = buttons;
++        const uint16_t level = static_cast<uint16_t>(readVpn3Word(rdram, 0x3CC7A0u)) | buttons;
++        const uint16_t edge = static_cast<uint16_t>(readVpn3Word(rdram, 0x3CC7A4u)) | pressed;
++        std::memcpy(rdram + 0x3CC7A0u, &level, 2);
++        std::memcpy(rdram + 0x3CC7A4u, &edge, 2);
++    }
+     if(vpn3Arcade && isCall && targetPc==0x1a0370u && lowLatency()) {
+         static bool was[2]{};
+         unsigned base=getRegU32(ctx,4);
+@@ -2304,16 +2332,59 @@
+         std::fprintf(stderr, "[VPN3 heap] allocation caller=%x bytes=%x frame=%llu\n", sourcePc, getRegU32(ctx, 4),
+                      static_cast<unsigned long long>(m_eeScheduler->currentVSyncTick()));
+     static const bool testKeepLives = std::getenv("VPN3_HIDDEN_PROBE") && std::getenv("VPN3_TEST_KEEP_LIVES");
+-    if (testKeepLives && targetPc == 0x1AF520u && isCall && (readVpn3Word(rdram, 0x3CC264u) & 0xFFFFu) == 6u)
++    if (vpn3Arcade && isCall && targetPc == 0x1AF520u)
+     {
+         const uint32_t player = getRegU32(ctx, 4) & PS2_RAM_MASK;
++        const uint32_t seat = readVpn3Word(rdram, player + 0x201Cu);
+         const uint32_t state = readVpn3Word(rdram, player + 0x2020u) & PS2_RAM_MASK;
+-        if (state >= 0x140000u && state <= PS2_RAM_SIZE - 0x14u && readVpn3Word(rdram, state + 0x10u) <= 1u)
+-        {
+-            constexpr uint32_t lives = 3u;
+-            std::memcpy(rdram + state + 0x10u, &lives, sizeof(lives));
+-        }
+-    }
++        const bool playing = (readVpn3Word(rdram, 0x3CC264u) & 0xFFFFu) == 6u;
++        if (seat < 2 && state >= 0x140000u && state <= PS2_RAM_SIZE - 0x28u && playing)
++        {
++            static const bool keepLives = vpn3::setting("VPN3_INFINITE_LIVES", 0, 0, 1) != 0;
++            static const bool keepAmmo = vpn3::setting("VPN3_INFINITE_AMMO", 0, 0, 1) != 0;
++            unsigned lives = readVpn3Word(rdram, state + 0x10u);
++            unsigned ammo = readVpn3Word(rdram, state + 0x24u);
++            const bool active = rdram[0x423916u + seat * 22u] == 1;
++            if ((testKeepLives && lives <= 1u) || (keepLives && active && lives > 0 && lives < 3))
++            {
++                lives = 3u;
++                std::memcpy(rdram + state + 0x10u, &lives, sizeof(lives));
++            }
++            if (keepAmmo && active && ammo < 8)
++            {
++                ammo = 8;
++                std::memcpy(rdram + state + 0x24u, &ammo, sizeof(ammo));
++            }
++#ifdef _WIN32
++            auto& out = vpn3::players[seat];
++            const unsigned last = out.life.exchange(active && lives <= 9 ? lives : 0);
++            out.ammo.store(active && ammo <= 8 ? ammo : 0);
++            if (last && lives < last)
++            {
++                ++out.damage;
++                if (!lives)
++                    ++out.death;
++            }
++#endif
++        }
++    }
++#ifdef _WIN32
++    if (vpn3Arcade && isCall && targetPc == 0x1A0370u)
++    {
++        for (unsigned seat = 0; seat < 2; ++seat)
++            if ((readVpn3Word(rdram, 0x3CC264u) & 0xFFFFu) != 6u)
++            {
++                vpn3::players[seat].ammo.store(0);
++                vpn3::players[seat].life.store(0);
++            }
++    }
++    if (vpn3Arcade && isCall && targetPc == 0x1B06E0u)
++    {
++        const unsigned seat = readVpn3Word(rdram, getRegU32(ctx, 4) + 0x201Cu);
++        if (seat < 2 && vpn3::players[seat].life.load())
++            ++vpn3::players[seat].reload;
++    }
++#endif
+     static const bool traceBufram = std::getenv("VPN3_TRACE_BUFRAM") != nullptr;
+     static const bool traceTitle = std::getenv("VPN3_TRACE_SYNC") != nullptr;
+     static bool sawAttractLogo = false;
+@@ -4663,6 +4734,13 @@
+             }
+             if (practiceChapter && s_vpn3PracticeStart.load(std::memory_order_relaxed))
+                 guns[0].buttons |= VPN3_START;
++            if (vpn3TestMenu())
++            {
++                vpn3ServiceButtons.store(focused ?
++                    (IsKeyDown(KEY_UP) ? 0x2000 : 0) | (IsKeyDown(KEY_DOWN) ? 0x1000 : 0) |
++                    (IsKeyDown(KEY_ENTER) ? 0x0200 : 0) | (IsKeyDown(KEY_F2) ? 0x4000 : 0) : 0);
++                guns[0].buttons &= ~VPN3_START;
++            }
+             sampleGuns(guns); m_iopSubsystem->setArcadeControls(guns, coins);
+             const auto &aim = aims[0];
+             const bool showSight = focused && aim.on_screen;
+diff --git a/ps2xRuntime/src/lib/vpn3_cabinet_outputs.h b/ps2xRuntime/src/lib/vpn3_cabinet_outputs.h
+--- a/ps2xRuntime/src/lib/vpn3_cabinet_outputs.h
++++ b/ps2xRuntime/src/lib/vpn3_cabinet_outputs.h
+@@ -8,6 +8,12 @@
+ {
+ inline std::array<std::atomic<unsigned>, 2> cabinetShots{};
+ 
++struct PlayerOutputs
++{
++    std::atomic<unsigned> ammo{0}, life{0}, damage{0}, reload{0}, death{0};
++};
++inline std::array<PlayerOutputs, 2> players{};
++
+ class CabinetOutputs
+ {
+ public:
+diff --git a/ps2xRuntime/src/lib/vpn3_cabinet_outputs.cpp b/ps2xRuntime/src/lib/vpn3_cabinet_outputs.cpp
+--- a/ps2xRuntime/src/lib/vpn3_cabinet_outputs.cpp
++++ b/ps2xRuntime/src/lib/vpn3_cabinet_outputs.cpp
+@@ -9,6 +9,7 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
++#include <string>
+ #include <string_view>
+ #include <system_error>
+ 
+@@ -25,8 +26,10 @@
+ constexpr int port = 8000;
+ constexpr size_t clientLimit = 8;
+ constexpr char gameName[] = "vnight";
+-constexpr std::array names{"P1_LmpStart", "P2_LmpStart", "P1_GunRecoil", "P2_GunRecoil"};
+-using Outputs = std::array<bool, names.size()>;
++constexpr std::array names{"P1_LmpStart", "P2_LmpStart", "P1_GunRecoil", "P2_GunRecoil",
++    "P1_Ammo", "P1_Life", "P1_Damaged", "P1_Reload", "P1_Death",
++    "P2_Ammo", "P2_Life", "P2_Damaged", "P2_Reload", "P2_Death"};
++using Outputs = std::array<unsigned, names.size()>;
+ constexpr size_t firstRecoil = 2;
+ constexpr UINT firstOutputId = 12345;
+ 
+@@ -57,7 +60,7 @@
+     return true;
+ }
+ 
+-bool sendOutput(SOCKET connection, size_t index, bool value)
++bool sendOutput(SOCKET connection, size_t index, unsigned value)
+ {
+     char line[48];
+     const int size = std::snprintf(line, sizeof(line), "%s = %d\r", names[index], int(value));
+@@ -134,24 +137,24 @@
+         const BOOL noDelay = TRUE;
+         if (free == clients.end() || !setNonblocking(client) ||
+             setsockopt(client, IPPROTO_TCP, TCP_NODELAY,
+-                       reinterpret_cast<const char *>(&noDelay), sizeof(noDelay)) != 0 ||
+-            !sendBytes(client, "mame_start = vnight\r"))
++                       reinterpret_cast<const char *>(&noDelay), sizeof(noDelay)) != 0)
+         {
+             closeConnection(client);
+             return;
+         }
++        // Some cabinet clients start parsing as soon as the first bytes arrive.
++        std::string hello = "mame_start = vnight\r";
+         for (size_t output = 0; output < state.size(); ++output)
+-        {
+-            if (!sendOutput(client, output, state[output]))
+-            {
+-                closeConnection(client);
+-                return;
+-            }
++            hello += std::string(names[output]) + " = " + std::to_string(state[output]) + "\r";
++        if (!sendBytes(client, hello))
++        {
++            closeConnection(client);
++            return;
+         }
+         *free = client;
+     }
+ 
+-    void update(size_t index, bool value)
++    void update(size_t index, unsigned value)
+     {
+         for (auto &client : clients)
+         {
+@@ -197,7 +200,7 @@
+         }
+     }
+ 
+-    void update(size_t index, bool value)
++    void update(size_t index, unsigned value)
+     {
+         for (auto &client : clients)
+         {
+@@ -323,10 +326,12 @@
+     NetworkOutputs network;
+     WindowOutputs window(state);
+     std::array<RecoilPulse, 2> recoil{};
++    std::array<std::array<unsigned, 3>, 2> previous{};
++    std::array<std::array<Clock::time_point, 3>, 2> until{};
+     for (size_t seat = 0; seat < recoil.size(); ++seat)
+         recoil[seat].lastShot = cabinetShots[seat].load(std::memory_order_relaxed);
+ 
+-    const auto publish = [&](size_t index, bool value)
++    const auto publish = [&](size_t index, unsigned value)
+     {
+         if (state[index] == value)
+             return;
+@@ -343,6 +348,21 @@
+         for (size_t seat = 0; seat < recoil.size(); ++seat)
+             publish(firstRecoil + seat, recoil[seat].update(
+                 cabinetShots[seat].load(std::memory_order_relaxed), now, state[firstRecoil + seat]));
++        for (size_t seat = 0; seat < players.size(); ++seat)
++        {
++            const size_t index = 4 + 5 * seat;
++            const auto& player = players[seat];
++            publish(index, player.ammo.load());
++            publish(index + 1, player.life.load());
++            const std::array events{player.damage.load(), player.reload.load(), player.death.load()};
++            for (size_t e = 0; e < events.size(); ++e)
++            {
++                if (previous[seat][e] != events[e])
++                    until[seat][e] = now + std::chrono::milliseconds(100);
++                previous[seat][e] = events[e];
++                publish(index + 2 + e, now < until[seat][e]);
++            }
++        }
+         network.poll(state);
+ 
+         MSG message;
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -382,7 +382,11 @@
+                 const size_t players = take();
+                 const size_t switchBytes = take();
+                 byte(success);
+-                byte(0u);
++                static const bool testMenu = [] {
++                    const char* value = std::getenv("VPN3_ARCADE_TEST");
++                    return value && *value == '1';
++                }();
++                byte(testMenu ? 0x80u : 0u);
+                 const size_t firstPlayer = used;
+                 repeat(0u, players * switchBytes);
+                 if (status == success && players != 0u && switchBytes != 0u)

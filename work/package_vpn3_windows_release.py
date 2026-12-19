@@ -98,8 +98,8 @@ def main():
         for name in BUILD_FILES:
             archive.write(WORK / name, f"work/{name}")
         archive.writestr("work/vpn3-boss-event-index.csv", event_index)
-        for name in ("ps2recomp-vpn3-graphics.patch", "kzgs-windows-presentation.patch",
-                     "pcsx2-windows-presentation.patch"):
+        for name in ("ps2recomp-vpn3-graphics.patch", "vpn3-controls.patch", "kzgs-windows-presentation.patch", "vpn3-fields.patch",
+                     "pcsx2-windows-presentation.patch", "vpn3-bicubic.patch"):
             path = f"patches/{name}"
             archive.write(ROOT / path, path)
         for name, make_patch in (

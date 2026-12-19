@@ -8,6 +8,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as ZlibError
 
 
+VPN2_ELF_SHA256 = "1eb5a15261a11c0cde7e64f06f7f1b1854b652035cc0e408165260d331d068ce"
 EXPORT_ELF_SHA256 = "7d900d8f9d32038d4104f8318feac47391e3f83656a6a58dcbedeeaeb7218a73"
 PAGE_DATA_SIZE = 512
 PAGE_SPARE_SIZE = 16
@@ -187,8 +188,9 @@ def main():
         parser.error("--stage-card requires --dongle")
     files = read_dongle(args.dongle, args.stage_card) if args.dongle else {}
     elf = files["VPNGAME"] if args.dongle else args.elf.read_bytes()
-    if hashlib.sha256(elf).hexdigest() != EXPORT_ELF_SHA256:
-        raise ValueError("This probe is pinned to the verified VPN3 Ver.B Export ELF")
+    digest = hashlib.sha256(elf).hexdigest()
+    if digest not in (EXPORT_ELF_SHA256, VPN2_ELF_SHA256):
+        raise ValueError("Select a supported VPN3 or VPN2 Ver.B dongle.")
     args.work_dir.mkdir(parents=True, exist_ok=True)
     elf_out = args.work_dir / "VPNGAME-VPN3.elf"
     if not elf_out.exists():
@@ -205,8 +207,8 @@ def main():
                 path.write_bytes(contents)
             elif path.read_bytes() != contents:
                 raise ValueError(f"Existing staged card file differs: {name}")
-        (mc / ".ps2x-mounted").write_text(EXPORT_ELF_SHA256 + "\n", encoding="ascii")
-    print(f"Verified Export ELF ({len(elf):,} bytes). Generated the startup block to its first kernel call.")
+        (mc / ".ps2x-mounted").write_text(digest + "\n", encoding="ascii")
+    print(f"Verified Ver.B ELF ({len(elf):,} bytes). Generated the startup block to its first kernel call.")
 
 
 if __name__ == "__main__":
