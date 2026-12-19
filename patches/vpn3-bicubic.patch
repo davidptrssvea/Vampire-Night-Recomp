@@ -57,7 +57,42 @@ diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GS
  		static_assert(std::tuple_size_v<decltype(m_present.arcade_crt)> + 1 == vpn3::crtProfiles.size());
  		for (size_t i = 1; i < vpn3::crtProfiles.size(); ++i)
  		{
-@@ -1786,7 +1821,8 @@
+@@ -643,8 +678,24 @@
+ 	return true;
+ }
+ 
++namespace
++{
++	struct Vpn3TitleHistory
++	{
++		wil::com_ptr_nothrow<ID3D11Texture2D> texture;
++		wil::com_ptr_nothrow<ID3D11ShaderResourceView> view;
++		wil::com_ptr_nothrow<ID3D11BlendState> blend;
++		ID3D11Device* device = nullptr;
++		unsigned scene = 0;
++		D3D11_TEXTURE2D_DESC desc{};
++	};
++	// Owned by the GS thread and released before the D3D device.
++	Vpn3TitleHistory s_vpn3TitleHistory;
++}
++
+ void GSDevice11::Destroy()
+ {
++	s_vpn3TitleHistory = {};
+ 	delete m_null_texture;
+ 	m_null_texture = nullptr;
+ 	
+@@ -1713,6 +1764,9 @@
+ 	DrawPrimitive();
+ }
+ 
++#include <atomic>
++extern std::atomic<unsigned> vpn3StableScene;
++
+ void GSDevice11::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect, PresentShader shader, float shaderTime, Filter filter)
+ {
+ 	g_perfmon.Put(GSPerfMon::TextureCopies, 1);
+@@ -1786,7 +1840,8 @@
  	// ps
  
  	PSSetShaderResource(TEXTURE_TEXTURE, sTex);
@@ -67,3 +102,81 @@ diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GS
  	ID3D11PixelShader* pixel_shader = m_present.ps[static_cast<u32>(shader)].get();
  #ifdef KZGS_VPN3_CRT
  	const int crt = vpn3::arcadeCrtSetting().load(std::memory_order_relaxed);
+@@ -1798,6 +1853,77 @@
+ 	// draw
+ 
+ 	DrawPrimitive();
++
++	// Only blend on the swap chain. Snapshots must not advance display history.
++	if (dTex)
++		return;
++	auto& h = s_vpn3TitleHistory;
++	const unsigned scene = vpn3StableScene.load(std::memory_order_relaxed);
++	if (!scene)
++	{
++		if (h.scene) h = {};
++		return;
++	}
++
++	wil::com_ptr_nothrow<ID3D11ShaderResourceView> current;
++	m_ctx->PSGetShaderResources(TEXTURE_TEXTURE, 1, current.put());
++	if (!current)
++		return;
++	wil::com_ptr_nothrow<ID3D11Resource> resource;
++	current->GetResource(resource.put());
++	wil::com_ptr_nothrow<ID3D11Texture2D> src;
++	if (FAILED(resource->QueryInterface(IID_PPV_ARGS(src.put()))))
++		return;
++	D3D11_TEXTURE2D_DESC desc;
++	src->GetDesc(&desc);
++	if (desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.MipLevels != 1)
++		return;
++	if (h.scene != scene || h.device != m_dev.get() || desc.Width != h.desc.Width ||
++		desc.Height != h.desc.Height || desc.Format != h.desc.Format)
++	{
++		h = {};
++		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
++		desc.Usage = D3D11_USAGE_DEFAULT;
++		desc.CPUAccessFlags = 0;
++		desc.MiscFlags = 0;
++		D3D11_SHADER_RESOURCE_VIEW_DESC view;
++		current->GetDesc(&view);
++		D3D11_BLEND_DESC blend{};
++		auto& rt = blend.RenderTarget[0];
++		rt.BlendEnable = TRUE;
++		rt.SrcBlend = D3D11_BLEND_BLEND_FACTOR;
++		rt.DestBlend = D3D11_BLEND_INV_BLEND_FACTOR;
++		rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
++		rt.SrcBlendAlpha = D3D11_BLEND_ZERO;
++		rt.DestBlendAlpha = D3D11_BLEND_ONE;
++		rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
++		if (FAILED(m_dev->CreateTexture2D(&desc, nullptr, h.texture.put())) ||
++			FAILED(m_dev->CreateShaderResourceView(h.texture.get(), &view, h.view.put())) ||
++			FAILED(m_dev->CreateBlendState(&blend, h.blend.put())))
++		{
++			h = {};
++			return;
++		}
++		h.device = m_dev.get();
++		h.scene = scene;
++		h.desc = desc;
++	}
++	else
++	{
++		wil::com_ptr_nothrow<ID3D11BlendState> old;
++		float factors[4];
++		UINT mask;
++		m_ctx->OMGetBlendState(old.put(), factors, &mask);
++		const float half[] = {0.5f, 0.5f, 0.5f, 0.5f};
++		ID3D11ShaderResourceView* srv = h.view.get();
++		m_ctx->PSSetShaderResources(TEXTURE_TEXTURE, 1, &srv);
++		m_ctx->OMSetBlendState(h.blend.get(), half, mask);
++		m_ctx->Draw(m_vertex.count, m_vertex.start);
++		srv = current.get();
++		m_ctx->PSSetShaderResources(TEXTURE_TEXTURE, 1, &srv);
++		m_ctx->OMSetBlendState(old.get(), factors, mask);
++	}
++	m_ctx->CopyResource(h.texture.get(), src.get());
+ }
+ 
+ void GSDevice11::UpdateCLUTTexture(GSTexture* sTex, float sScale, u32 offsetX, u32 offsetY, GSTexture* dTex, u32 dOffset, u32 dSize)

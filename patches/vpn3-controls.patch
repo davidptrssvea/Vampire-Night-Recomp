@@ -110,7 +110,37 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      static const bool traceBufram = std::getenv("VPN3_TRACE_BUFRAM") != nullptr;
      static const bool traceTitle = std::getenv("VPN3_TRACE_SYNC") != nullptr;
      static bool sawAttractLogo = false;
-@@ -4663,6 +4734,13 @@
+@@ -3754,9 +3825,29 @@
+     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
+ }
+ 
++#if defined(PS2X_HAVE_KZGS) && defined(_WIN32)
++std::atomic<unsigned> vpn3StableScene{0};
++#endif
++
+ void PS2Runtime::updateVpn3SmokeInput(const uint8_t *rdram, uint64_t frame)
+ {
+ #ifdef PS2X_HAVE_KZGS
++#ifdef _WIN32
++    static const bool stabilize = [] {
++        const char* value = std::getenv("VPN3_TITLE_STABLE");
++        return value && *value == '1';
++    }();
++    if (stabilize)
++    {
++        uint16_t scene = 0;
++        if (rdram)
++            std::memcpy(&scene, rdram + 0x3CC264u, sizeof(scene));
++        // Publisher logo and opening/title sequence only. Never filter playable stages.
++        const unsigned active = (scene == 11u || scene == 10u) ? scene : 0u;
++        if (vpn3StableScene.exchange(active, std::memory_order_relaxed) != active)
++            std::fprintf(stderr, "[VPN3] title stabilization scene=%u\n", active);
++    }
++#endif
+     ps2x::hardware_gs::vsync(m_memory.gs());
+ #endif
+     refreshVpn3StreamVolume(m_memory.getRDRAM(), vpn3Music);
+@@ -4663,6 +4754,13 @@
              }
              if (practiceChapter && s_vpn3PracticeStart.load(std::memory_order_relaxed))
                  guns[0].buttons |= VPN3_START;

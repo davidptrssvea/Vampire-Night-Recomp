@@ -192,7 +192,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
                 "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "low_latency": False, "player_mode": 0,
                 "difficulty": "E", "practice_chapter": 1, "practice_entry": "start", "p2_sight": "red-square",
                 "direct_fullscreen": False, "vsync": False, "cabinet_outputs": False,
-                "bicubic": False, "single_field": False, "infinite_lives": False, "infinite_ammo": False}
+                "bicubic": False, "single_field": False, "title_stable": False, "infinite_lives": False, "infinite_ammo": False}
     settings.update({key: code for key, _, code in BINDINGS})
     settings.update({key: 0 for key, _, _ in P2_BINDINGS})
     settings.update({key: default for key, _, default, _ in VOLUMES})
@@ -246,7 +246,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
                "player_mode": range(len(PLAYER_MODES)), "difficulty": dict(DIFFICULTY_PRESETS),
                "practice_chapter": dict(PRACTICE_CHAPTERS), "p2_sight": dict(SIGHTS),
                "direct_fullscreen": (False, True), "vsync": (False, True),
-               "cabinet_outputs": (False, True), "bicubic": (False, True), "single_field": (False, True),
+               "cabinet_outputs": (False, True), "bicubic": (False, True), "single_field": (False, True), "title_stable": (False, True),
                "infinite_lives": (False, True), "infinite_ammo": (False, True)}
     for key, allowed in choices.items():
         value = saved.get(key)
@@ -595,7 +595,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     vsync = tk.BooleanVar(value=settings["vsync"])
     direct_fullscreen = tk.BooleanVar(value=settings["direct_fullscreen"])
     options = {key: tk.BooleanVar(value=settings[key]) for key in
-               ("infinite_lives", "infinite_ammo", "bicubic", "single_field")}
+               ("infinite_lives", "infinite_ammo", "bicubic", "single_field", "title_stable")}
     cabinet_outputs = tk.BooleanVar(value=settings["cabinet_outputs"])
     bindings = {key: settings[key] for key, _, _ in BINDINGS}
     binding_text = {key: tk.StringVar(value=KEY_NAMES[code]) for key, code in bindings.items()}
@@ -732,8 +732,10 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     ttk.Checkbutton(graphics, text="Low Latency Mode", variable=low_latency).grid(row=8, column=0, sticky="w", pady=("5p", 0))
     ttk.Checkbutton(graphics, text="Bicubic smoothing", variable=options["bicubic"]).grid(
         row=8, column=1, sticky="w", pady=("5p", 0))
-    ttk.Checkbutton(graphics, text="Single-field display (try for title flicker)",
-                    variable=options["single_field"]).grid(row=9, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(graphics, text="Single-field display",
+                    variable=options["single_field"]).grid(row=9, column=0, sticky="w", pady=("5p", 0))
+    ttk.Checkbutton(graphics, text="Title stabilization",
+                    variable=options["title_stable"]).grid(row=9, column=1, sticky="w", pady=("5p", 0))
     difficulty = select_option(gameplay, 0, "difficulty", "Difficulty", DIFFICULTY_PRESETS, width=32)
     ttk.Label(gameplay,
               text="HP changes apply to the starting health of zombies, vampires, and villagers. "
@@ -962,6 +964,7 @@ def game_settings_environment(settings, launch_practice):
     if settings["raw_mouse"]:
         env["VPN3_RAW_MOUSE"] = "1"
     for key, variable in (("bicubic", "VPN3_BICUBIC"), ("single_field", "VPN3_FIELD"),
+                          ("title_stable", "VPN3_TITLE_STABLE"),
                           ("infinite_lives", "VPN3_INFINITE_LIVES"), ("infinite_ammo", "VPN3_INFINITE_AMMO")):
         if settings.get(key):
             env[variable] = "1"

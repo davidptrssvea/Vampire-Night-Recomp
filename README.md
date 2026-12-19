@@ -59,7 +59,8 @@ On first setup, the recompiler translates the arcade game's MIPS CPU code into C
 ## Additional launcher settings
 
 - **Display → Bicubic smoothing** applies a cubic B-spline filter to the final game picture, including text and sprites. It can soften the entire scene. The launcher and pause menu are unaffected.
-- **Display → Single-field display** uses bob deinterlacing. Try it for title-screen flicker. It can reduce vertical detail during gameplay.
+- **Display → Title stabilization** (Windows v0.1.10) reduces flicker by blending adjacent frames during the Namco logo and opening/title sequence. It is off by default. Moving objects in the intro may look softer. Gameplay uses the normal display path. Try this option with Single-field display off first.
+- **Display → Single-field display** uses bob deinterlacing. It can reduce vertical detail during gameplay.
 - **Display → Low Latency Mode** samples aim and trigger closer to shot processing for both players. The measured two-tick reduction is internal to the game. Device and screen latency still apply.
 - **Gameplay → Infinite Ammo / Infinite Lives** replenishes both players during play. Either option disables saving arcade and practice records for that session, including Direct Play. Turn both off for ranked play.
 - **Gameplay → Arcade Test Menu** starts the original menu in a temporary session. Use Up, Down, Enter and F2 (Service). Quit the game to leave the test session. Operator changes are discarded and the session has no access to the saved rankings.
