@@ -4,6 +4,10 @@ An unofficial Windows recompilation of the Namco System 246 arcade version of **
 
 [Windows downloads](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases) · [Building from source](BUILDING.md)
 
+## Support the project
+
+Enjoying Vampire Night? If you'd like to help me keep testing light guns and tracking down display issues, you can [buy me a coffee on Ko-fi](https://ko-fi.com/sveakungen). Contributions are optional. Thanks for playing and sharing your feedback!
+
 ## What you need
 
 Windows 10 or 11 x64, an AVX2-capable CPU, a Direct3D 11 graphics device, and a few gigabytes of free space. Supply these three files from your own arcade dump.
