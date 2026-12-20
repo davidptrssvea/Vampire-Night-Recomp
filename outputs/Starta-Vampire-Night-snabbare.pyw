@@ -691,7 +691,22 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     deck.grid()
     panel = ttk.Frame(deck, padding=(20, 17), style="Card.TFrame", name="settings")
     panel.grid(row=0, column=1, sticky="n")
-    launcher_heading(panel).grid(sticky="w", pady=(0, "10p"))
+    heading = launcher_heading(panel)
+    heading.grid(sticky="ew", pady=(0, "10p"))
+    heading.columnconfigure(2, weight=1)
+    def open_coffee():
+        try:
+            os.startfile("https://ko-fi.com/sveakungen")
+        except OSError:
+            from tkinter import messagebox
+            messagebox.showerror("Ko-fi", "Could not open Ko-fi in your browser.", parent=heading)
+
+    coffee = tk.Button(heading, text="\u2615  Buy me a coffee", command=open_coffee,
+                       font=("Segoe UI", 9), relief="flat", bd=0, cursor="hand2",
+                       fg="#f4ddb5", bg="#34242c", activebackground="#664052",
+                       activeforeground="white", padx=10, pady=4, highlightthickness=0)
+    coffee.bind("<Return>", lambda event: coffee.invoke())
+    coffee.grid(row=0, column=2, rowspan=2, sticky="e", padx=(12, 0))
     tabs = ttk.Notebook(panel)
     tabs.grid(sticky="ew")
     graphics = ttk.Frame(tabs, padding=12)
