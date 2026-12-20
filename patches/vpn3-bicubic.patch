@@ -87,7 +87,7 @@ diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GS
  }
  
 +#include <atomic>
-+extern std::atomic<unsigned> vpn3StableScene;
++extern thread_local unsigned vpn3DisplayScene;
 +
  void GSDevice11::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect, PresentShader shader, float shaderTime, Filter filter)
  {
@@ -102,7 +102,7 @@ diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GS
  	ID3D11PixelShader* pixel_shader = m_present.ps[static_cast<u32>(shader)].get();
  #ifdef KZGS_VPN3_CRT
  	const int crt = vpn3::arcadeCrtSetting().load(std::memory_order_relaxed);
-@@ -1798,6 +1853,77 @@
+@@ -1798,6 +1853,81 @@
  	// draw
  
  	DrawPrimitive();
@@ -111,7 +111,11 @@ diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GS
 +	if (dTex)
 +		return;
 +	auto& h = s_vpn3TitleHistory;
-+	const unsigned scene = vpn3StableScene.load(std::memory_order_relaxed);
++	static const bool stabilize = [] {
++        const char* value = std::getenv("VPN3_TITLE_STABLE");
++        return value && *value == '1';
++    }();
++    const unsigned scene = stabilize ? vpn3DisplayScene : 0u;
 +	if (!scene)
 +	{
 +		if (h.scene) h = {};
@@ -180,3 +184,31 @@ diff --git a/pcsx2/GS/Renderers/DX11/GSDevice11.cpp b/pcsx2/GS/Renderers/DX11/GS
  }
  
  void GSDevice11::UpdateCLUTTexture(GSTexture* sTex, float sScale, u32 offsetX, u32 offsetY, GSTexture* dTex, u32 dOffset, u32 dSize)
+@@ -1973,7 +2103,26 @@
+ 	{
+ 		// 2nd output is enabled and selected. Copy it to destination so we can blend it with 1st output
+ 		// Note: value outside of dRect must contains the background color (c)
+-		StretchRect(sTex[1], sRect[1], dTex, PMODE.SLBG ? dRect[2] : dRect[1], ShaderConvert::COPY, filter);
++		// VPN3 alternates between a field-sized target and a pooled target
++        // twice as tall. Give both the same physical sampling extent before
++        // scaling, so the unused lower half cannot enter the title image.
++        GSTexture* field = nullptr;
++        if (vpn3DisplayScene && !sTex[0] && !sTex[2] && !PMODE.SLBG &&
++            sTex[1]->GetSize() == dTex->GetSize() && (dTex->GetHeight() % 2) == 0 &&
++            sRect[1].x == 0.0f && sRect[1].y == 0.0f && sRect[1].z == 1.0f && sRect[1].w == 0.5f)
++        {
++            field = CreateRenderTarget(dTex->GetWidth(), dTex->GetHeight() / 2, sTex[1]->GetFormat(), false);
++        }
++        if (field)
++        {
++            CopyRect(sTex[1], field, GSVector4i(0, 0, field->GetWidth(), field->GetHeight()), 0, 0);
++            StretchRect(field, full_r, dTex, dRect[1], ShaderConvert::COPY, filter);
++            Recycle(field);
++        }
++        else
++        {
++            StretchRect(sTex[1], sRect[1], dTex, PMODE.SLBG ? dRect[2] : dRect[1], ShaderConvert::COPY, filter);
++        }
+ 	}
+ 
+ 	// Save 2nd output

@@ -1,7 +1,17 @@
 diff --git a/ext/kzgs/src/kzgs.cpp b/ext/kzgs/src/kzgs.cpp
 --- a/ext/kzgs/src/kzgs.cpp
 +++ b/ext/kzgs/src/kzgs.cpp
-@@ -322,6 +322,9 @@
+@@ -31,6 +31,9 @@
+ #include <string>
+ #include <thread>
+ #include <utility>
++
++extern std::atomic<unsigned> vpn3StableScene;
++thread_local unsigned vpn3DisplayScene = 0;
+ 
+ namespace
+ {
+@@ -322,6 +325,9 @@
  		o.DisableVertexShaderExpand = !cfg.vertexShaderExpand;
  		o.PCRTCAntiBlur = cfg.pcrtcAntiBlur;
  		o.InterlaceMode = static_cast<GSInterlaceMode>(std::clamp(cfg.interlaceMode, 0, static_cast<int>(GSInterlaceMode::Count) - 1));
@@ -11,3 +21,41 @@ diff --git a/ext/kzgs/src/kzgs.cpp b/ext/kzgs/src/kzgs.cpp
  		for (int i = 0; i < 4; i++)
  			o.Crop[i] = std::max(cfg.crop[i], 0);
  		o.Adapter = cfg.useWarp ? std::string("Microsoft Basic Render Driver") : cfg.adapter;
+@@ -699,7 +705,16 @@
+ 					const s64 start_ns = s_present_log_path ? StatNowNs() : 0;
+ 					s_cur_field = static_cast<int>(hdr.a);
+ 					ApplyFrameAspect((hdr.b & 2u) != 0);
+-					GSvsync(hdr.a, (hdr.b & 1u) != 0);
++					// Both VPN3 splash buffers contain complete 640x224 images.
++                    // In INT+FFMD the GS merge already expands one to 448 lines.
++                    // Present that result directly, without a second field history.
++                    const auto savedMode = GSConfig.InterlaceMode;
++                    vpn3DisplayScene = hdr.b >> 8;
++                    if (vpn3DisplayScene && (s_gs_regs[0x20] & 3u) == 3u)
++                        GSConfig.InterlaceMode = GSInterlaceMode::Off;
++                    GSvsync(hdr.a, (hdr.b & 1u) != 0);
++                    GSConfig.InterlaceMode = savedMode;
++                    vpn3DisplayScene = 0;
+ 					if (s_present_log_path)
+ 					{
+ 						const s64 finish_ns = StatNowNs();
+@@ -1002,7 +1017,8 @@
+ 		s_stat_push_ns[s_stat_push_count.fetch_add(1) % 64].store(StatNowNs(), std::memory_order_release);
+ 		s_stat_hist[std::min<s32>(queued, 7)].fetch_add(1);
+ 	}
+-	Push(Cmd::Vsync, static_cast<u32>(field & 1), (regsWritten ? 1u : 0u) | (wide ? 2u : 0u), &p, sizeof(p));
++	Push(Cmd::Vsync, static_cast<u32>(field & 1), (regsWritten ? 1u : 0u) | (wide ? 2u : 0u) |
++        (vpn3StableScene.load(std::memory_order_relaxed) << 8), &p, sizeof(p));
+ 	Trace(9, static_cast<u32>(queued));
+ 	const bool throttled = queued > s_max_queued_frames;
+ 	if (throttled)
+@@ -1036,7 +1052,8 @@
+ 		s_stat_push_ns[s_stat_push_count.fetch_add(1) % 64].store(StatNowNs(), std::memory_order_release);
+ 		s_stat_hist[std::min<s32>(queued, 7)].fetch_add(1);
+ 	}
+-	Push(Cmd::Vsync, static_cast<u32>(field & 1), (regsWritten ? 1u : 0u) | (wide ? 2u : 0u), &p, sizeof(p));
++	Push(Cmd::Vsync, static_cast<u32>(field & 1), (regsWritten ? 1u : 0u) | (wide ? 2u : 0u) |
++        (vpn3StableScene.load(std::memory_order_relaxed) << 8), &p, sizeof(p));
+ 	Trace(9, static_cast<u32>(queued));
+ 	return true;
+ }
