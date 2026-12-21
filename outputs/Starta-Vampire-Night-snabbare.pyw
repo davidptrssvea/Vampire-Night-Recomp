@@ -293,14 +293,14 @@ def key_code(symbol):
     return None
 
 
-INK = "#110d13"
-PANEL = "#1c141c"
-FIELD = "#302130"
-BORDER = "#68404a"
-TEXT = "#f7e9eb"
-MUTED = "#c8a9b5"
-ACCENT = "#793247"
-HOVER = "#9c4258"
+INK = "#101114"
+PANEL = "#1c1924"
+FIELD = "#30293d"
+BORDER = "#65507e"
+TEXT = "#faf7ff"
+MUTED = "#c8bfd8"
+ACCENT = "#704396"
+HOVER = "#8a56b6"
 
 
 def enable_launcher_dpi():
@@ -955,11 +955,95 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     button.bind("<Return>", lambda event: play())
     tabs.bind("<<NotebookTabChanged>>", lambda event: button.configure(
         text="Start Practice" if tabs.select() == str(practice) else "Start Game"))
-    window.bind("<Escape>", lambda event: toggle_side_panel(open_panel) if open_panel else window.destroy())
-    if owns_window:
-        button.focus_set()
+    if not owns_window:
+        window.bind("<Escape>", lambda event: toggle_side_panel(open_panel) if open_panel else window.destroy())
+        return choice
+
+    # Keep the settings editor and the direct-play path independent of the home view.
+    compact = window.winfo_screenheight() < 790 or window.winfo_screenwidth() < 1120
+    scale = 2 / 3 if compact else 1
+    def px(value):
+        return round(value * scale)
+
+    home = tk.Canvas(window, width=px(1080), height=px(694), bg=INK, highlightthickness=0)
+    violet = "#cf9aff"
+
+    def label(x, y, text, size, color=TEXT, family="Segoe UI"):
+        home.create_text(px(x), px(y), text=text, anchor="nw", fill=color, font=(family, -px(size)))
+
+    def action(x, y, width, height, title, command, *, primary=False, nav=False):
+        bg = violet if primary else "#15161b" if nav else "#2b2935"
+        control = tk.Button(home, text=title, command=command, background=bg,
+                            foreground=INK if primary else TEXT, relief="flat", borderwidth=0,
+                            activebackground=HOVER, activeforeground=TEXT, cursor="hand2",
+                            font=("Segoe UI Semibold", -px(18 if primary else 16)))
+        control.bind("<Return>", lambda event: control.invoke())
+        control.bind("<Enter>", lambda event: control.configure(background="#e5c4ff" if primary else HOVER))
+        control.bind("<Leave>", lambda event: control.configure(background=bg))
+        home.create_window(px(x), px(y), anchor="nw", width=px(width), height=px(height), window=control)
+        return control
+
+    def show_home():
+        if open_panel:
+            toggle_side_panel(open_panel)
+        deck.grid_remove()
+        home.grid(row=0, column=0)
         window.eval("tk::PlaceWindow . center")
-        window.mainloop()
+        start.focus_set()
+
+    def edit(tab=graphics, side=None):
+        home.grid_remove()
+        deck.grid()
+        tabs.select(tab)
+        window.eval("tk::PlaceWindow . center")
+        if side:
+            toggle_side_panel(side)
+        tabs.focus_set()
+
+    def arcade():
+        tabs.select(gameplay)
+        play()
+
+    def back(event=None):
+        if open_panel:
+            toggle_side_panel(open_panel)
+        elif deck.winfo_ismapped():
+            show_home()
+        else:
+            window.destroy()
+
+    home.create_rectangle(0, 0, px(1080), px(73), fill="#15161b", outline="")
+    for x, color in zip((32, 46, 60), (ACCENT, violet, "#ffda99")):
+        home.create_polygon(*(px(i) for i in (x,22,x+10,22,x+21,37,x+10,52,x,52,x+11,37)),
+                            fill=color)
+    label(92, 12, "VN", 21, family="Segoe UI Black")
+    label(92, 40, "A R C A D E", 11, violet)
+    label(232, 24, "▷   Play", 16, violet)
+    home.create_rectangle(px(216), px(70), px(300), px(73), fill=violet, outline="")
+    action(310, 12, 132, 47, "Settings", edit, nav=True)
+    action(443, 12, 132, 47, "Game Info", lambda: edit(controls, "Game Info"), nav=True)
+    action(951, 12, 96, 47, "Quit   ×", window.destroy, nav=True)
+    home.create_rectangle(px(32), px(95), px(1048), px(485), fill=PANEL, outline=BORDER)
+    art = Path(__file__).with_name("castle.png")
+    if art.is_file():
+        source = tk.PhotoImage(master=window, file=str(art))
+        home.art = source.subsample(3 if compact else 2)
+        home.create_image(px(540), px(290), image=home.art)
+    label(62, 125, "ARCADE  /  LOCAL PLAY", 13, violet, "Segoe UI Semibold")
+    label(60, 157, "Vampire Night", 34, family="Segoe UI Black")
+    start = action(62, 254, 306, 62, "Play Arcade", arcade, primary=True)
+    action(62, 328, 306, 62, "Practice", lambda: edit(practice))
+    label(34, 508, "ARCADE TOOLS", 13, violet, "Segoe UI Semibold")
+    action(32, 541, 152, 54, "Ranking", lambda: edit(gameplay, "Ranking"))
+    action(195, 541, 152, 54, "Sound Test", lambda: edit(audio, "Sound Test"))
+    action(358, 541, 176, 54, "Arcade Test Menu", lambda: play(service=True))
+    home.create_line(px(32), px(619), px(1048), px(619), fill=BORDER)
+    label(34, 644, "Tab    Navigate         Enter    Select         Esc    Back", 15, MUTED)
+    action(880, 636, 168, 40, "Buy me a coffee", open_coffee)
+    ttk.Button(heading, text="‹  Home", command=show_home).grid(row=0, column=3, rowspan=2, padx=(8, 0))
+    window.bind("<Escape>", back)
+    show_home()
+    window.mainloop()
     return choice
 
 

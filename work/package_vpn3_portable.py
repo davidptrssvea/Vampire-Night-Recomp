@@ -118,6 +118,7 @@ def main():
         archive.write(PORTABLE / "README.md", "README.md")
         archive.write(PROTOTYPE / "WINDOWS-PREVIEW.md", "BUILDING.md")
         archive.write(SOURCES, "Source.zip")
+        archive.write(ROOT / "outputs/castle.png", "outputs/castle.png")
         archive.write(ROOT / "outputs/Starta-Vampire-Night-snabbare.pyw", "outputs/Starta-Vampire-Night-snabbare.pyw")
         for name in ("windows_cpu_sets.py", "vampire_night_sound_test.py", "prepare_vpn3.py", "stage_vpn3_cd.py",
                      "stage_vpn3_iop.py", "map_vpn3.py", "run_vpn3_probe.py", "discover_dump.py",

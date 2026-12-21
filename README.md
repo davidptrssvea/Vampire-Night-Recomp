@@ -89,3 +89,9 @@ When a TCP client connects it receives `mame_start = vnight` and the current out
 See [BUILDING.md](BUILDING.md), [LICENSE](LICENSE) and the bundled component notices for source and licensing details.
 
 Vampire Night Recomp builds on [PS2Recomp](https://github.com/ran-j/PS2Recomp), [KillzoneRecomp](https://github.com/drakolordx7/KillzoneRecomp), [PCSX2](https://github.com/PCSX2/pcsx2), [raylib](https://github.com/raysan5/raylib) and [libchdr](https://github.com/rtissera/libchdr).
+
+## Portable installation in v0.1.12
+
+Select **Portable installation** when choosing the destination, or **New portable installation** on the completion screen. For automated import, include --portable and --install-dir with your normal import arguments. Setup will skip storing the destination in your Windows profile. Move the entire installation folder, including .vpn3, and open the installed launcher. Setup can still cache its tools on the computer.
+
+The launcher opens on Play Arcade. Choose Settings to edit the display, controls and audio, or Practice to pick a chapter. Esc returns to the home screen.

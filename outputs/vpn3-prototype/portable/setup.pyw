@@ -34,6 +34,7 @@ INSTALL_DATA = ".vpn3"
 INSTALL_MARKER = "vampire-night-installation"
 LOCATION_FILE = "installation.json"
 LAUNCHER_FILES = (
+    Path("outputs/castle.png"),
     Path("tools/vpn3-host.exe"),
     Path("outputs/vpn3-prototype/vampire_night_sound_test.py"),
     Path("outputs/vpn3-prototype/d3d11-shader-cache.zip"),
@@ -310,7 +311,7 @@ def update_installed_launchers(executable):
     return regular
 
 
-def install_game(home, destination, paths, progress):
+def install_game(home, destination, paths, progress, *, portable=False):
     if not destination.is_absolute():
         raise ValueError("Choose a full path for the installation folder.")
     destination = destination.resolve()
@@ -321,7 +322,8 @@ def install_game(home, destination, paths, progress):
     executable = destination / GAME_EXECUTABLE
     if existing := installed_executable(destination):
         executable = update_installed_launchers(existing)
-        remember_installation(home, destination)
+        if not portable:
+            remember_installation(home, destination)
         return executable
     if executable.exists() or executable.is_symlink():
         raise FileExistsError(f"A file named {GAME_EXECUTABLE} already exists here. Choose another folder.")
@@ -342,7 +344,8 @@ def install_game(home, destination, paths, progress):
             shutil.copyfile(TOOLS / "vpn3-host.exe", runtime / "tools/vpn3-host.exe")
             publish_launcher(APP / "direct-play.exe", destination / DIRECT_EXECUTABLE, data)
             publish_launcher(APP / "installed-launcher.exe", executable, data)
-        remember_installation(home, destination)
+        if not portable:
+            remember_installation(home, destination)
     return executable
 
 
@@ -399,11 +402,17 @@ def show_completed(root, executable, elapsed=None):
     else:
         ttk.Button(card, text="Direct Play", command=lambda: open_path(direct, close=True)).grid(
             row=4, column=2, sticky="ew")
+    def portable_copy():
+        root.destroy()
+        setup_window(home_path().resolve(), portable_mode=True)
+
+    ttk.Button(card, text="New portable installation", command=portable_copy).grid(
+        row=5, columnspan=3, sticky="ew", pady=(10, 0))
     root.protocol("WM_DELETE_WINDOW", root.destroy)
     launch.focus_set()
 
 
-def setup_window(home, *, completed=None, legacy_game=None):
+def setup_window(home, *, completed=None, legacy_game=None, portable_mode=False):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
@@ -449,7 +458,7 @@ def setup_window(home, *, completed=None, legacy_game=None):
 
     def set_busy(active):
         state = ["disabled" if active else "!disabled"]
-        for control in (folder_button, manual_button, *browse_buttons, destination_field, destination_button, start):
+        for control in (folder_button, manual_button, *browse_buttons, destination_field, destination_button, portable_button, start):
             control.state(state)
         if legacy_game is not None:
             play_old.state(state)
@@ -494,7 +503,7 @@ def setup_window(home, *, completed=None, legacy_game=None):
         threading.Thread(target=scan, daemon=True).start()
         root.after(100, poll_folder)
 
-    folder_button = ttk.Button(card, text="Choose Dump Folder…", command=pick_folder)
+    folder_button = ttk.Button(card, text="01    Choose Dump Folder…", command=pick_folder)
     folder_button.grid(row=2, columnspan=2, sticky="ew", pady=(0, "7p"))
 
     def show_manual(visible):
@@ -503,7 +512,7 @@ def setup_window(home, *, completed=None, legacy_game=None):
         else:
             manual.grid_remove()
         arrow = "▾" if visible else "▸"
-        manual_button.configure(text=f"{arrow}  Manual file selection")
+        manual_button.configure(text=f"02    {arrow}  Manual file selection")
 
     manual_button = ttk.Button(card, command=lambda: show_manual(not manual.grid_info()))
     manual_button.grid(row=3, columnspan=2, sticky="w", pady=(0, "9p"))
@@ -538,7 +547,7 @@ def setup_window(home, *, completed=None, legacy_game=None):
             destination.set(str(Path(chosen)))
             destination_field.xview_moveto(1)
 
-    ttk.Label(card, text="Install location", style="Heading.TLabel").grid(
+    ttk.Label(card, text="03    Install location", style="Heading.TLabel").grid(
         row=destination_row, columnspan=2, sticky="w", pady=("4p", 0))
     ttk.Label(card, text=f"Setup will create {GAME_EXECUTABLE} here.", style="Muted.TLabel").grid(
         row=destination_row + 1, columnspan=2, sticky="w")
@@ -548,7 +557,11 @@ def setup_window(home, *, completed=None, legacy_game=None):
     destination_button = ttk.Button(card, text="Browse…", command=pick_destination)
     destination_button.grid(row=destination_row + 2, column=1, sticky="ew", padx=("7p", 0), pady=("3p", "11p"))
 
-    status_row = destination_row + 3
+    portable = tk.BooleanVar(root, value=portable_mode)
+    portable_button = ttk.Checkbutton(card, text="Portable installation  /  Skip Windows profile registration",
+                                      variable=portable)
+    portable_button.grid(row=destination_row + 3, columnspan=2, sticky="w")
+    status_row = destination_row + 4
     status = tk.StringVar(root, "First setup may take several minutes.")
     ttk.Label(card, textvariable=status, wraplength="360p", style="Muted.TLabel").grid(
         row=status_row, columnspan=2, sticky="w", pady=(0, "9p"))
@@ -607,13 +620,14 @@ def setup_window(home, *, completed=None, legacy_game=None):
             return
         paths = {key: Path(value.get()) for key, value in values.items()}
         set_busy(True)
+        portable_mode = portable.get()
         build = BuildProgress()
         progress_row.grid()
         show_progress()
 
         def worker():
             try:
-                messages.put(install_game(home, folder, paths, messages.put))
+                messages.put(install_game(home, folder, paths, messages.put, portable=portable_mode))
             except Exception as error:
                 messages.put(error)
 
@@ -648,6 +662,7 @@ def main():
     parser.add_argument("--headless-import", action="store_true")
     parser.add_argument("--check-setup", action="store_true")
     parser.add_argument("--direct-play", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--portable", action="store_true")
     parser.add_argument("--install-dir", type=Path)
     parser.add_argument("--installed-game", action="store_true", help=argparse.SUPPRESS)
     for item in FILES:
@@ -663,7 +678,11 @@ def main():
             if args.check_setup:
                 raise SystemExit(error)
             ctypes.windll.user32.MessageBoxW(None, error, "Vampire Night Recomp", 0x10)
+    elif args.portable and not args.headless_import:
+        setup_window(home, portable_mode=True)
     elif args.headless_import:
+        if args.portable and not args.install_dir:
+            parser.error("--portable requires --install-dir for headless import")
         paths = {item.key: getattr(args, item.key) for item in FILES}
         if not all(path and path.is_file() for path in paths.values()):
             parser.error("Provide --dongle, --disc and --bios.")
@@ -672,7 +691,7 @@ def main():
             work = import_game(home, paths, progress)
             open_game(home, work, check=True)
         else:
-            executable = install_game(home, args.install_dir, paths, progress)
+            executable = install_game(home, args.install_dir, paths, progress, portable=args.portable)
             subprocess.run([executable, "--check-setup"], creationflags=FLAGS, check=True)
             print(f"Installed executable {executable}", flush=True)
     elif executable := registered_executable(home):
