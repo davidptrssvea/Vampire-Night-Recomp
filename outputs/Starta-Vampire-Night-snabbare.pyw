@@ -293,14 +293,14 @@ def key_code(symbol):
     return None
 
 
-INK = "#101114"
-PANEL = "#1c1924"
-FIELD = "#30293d"
-BORDER = "#65507e"
+INK = "#0b0c18"
+PANEL = "#191a2b"
+FIELD = "#292743"
+BORDER = "#443f54"
 TEXT = "#faf7ff"
-MUTED = "#c8bfd8"
+MUTED = "#bbb7cc"
 ACCENT = "#704396"
-HOVER = "#8a56b6"
+HOVER = "#49345e"
 
 
 def enable_launcher_dpi():
@@ -336,19 +336,19 @@ def mixer_fader_style(window, style):
 
     def cap(fill, lit):
         img = PhotoImage(master=window, width=width, height=height)
-        img.put("#0e0910", to=(edge, 0, width - edge, height))
-        img.put("#0e0910", to=(0, edge, width, height - edge))
+        img.put("#120e1c", to=(edge, 0, width - edge, height))
+        img.put("#120e1c", to=(0, edge, width, height - edge))
         img.put(fill, to=(edge, edge, width - edge, height - edge))
         img.put(lit, to=(edge, edge, width - edge, 2 * edge))
-        img.put("#5b2e3e", to=(edge, height - 3 * edge, width - edge, height - edge))
+        img.put("#734491", to=(edge, height - 3 * edge, width - edge, height - edge))
         for offset in (-4, 0, 4):
             x = width // 2 + round(offset * window.winfo_fpixels("1p"))
-            img.put("#5e3040", to=(x, 3 * edge, x + edge, height - 4 * edge))
+            img.put("#583763", to=(x, 3 * edge, x + edge, height - 4 * edge))
             img.put(lit, to=(x + edge, 3 * edge, x + 2 * edge, height - 4 * edge))
         return img
 
-    normal = cap("#bd7287", "#e7a9b5")
-    active = cap("#d48b9d", "#ffd1d8")
+    normal = cap("#c697ef", "#e5c4ff")
+    active = cap("#dcb5ff", "#f3dbff")
     rail = PhotoImage(master=window, width=pixels(10), height=pixels(4))
     rail.put(BORDER, to=(0, 0, rail.width(), rail.height()))
     rail.put(FIELD, to=(edge, edge, rail.width() - edge, rail.height() - edge))
@@ -369,8 +369,8 @@ def launcher_theme(window):
     from tkinter.font import Font, families
 
     available = {name.casefold() for name in families(window)}
-    body = ("Bahnschrift" if "bahnschrift" in available else "Segoe UI", 11)
-    title = ("Georgia" if "georgia" in available else "Segoe UI", 23, "bold")
+    body = ("Segoe UI", 11)
+    title = ("Segoe UI Semibold", 20)
     style = ttk.Style(window)
     style.theme_use("clam")
     window.configure(background=INK)
@@ -378,18 +378,18 @@ def launcher_theme(window):
         window.iconbitmap(default=str(BRAND_ICON.with_suffix(".ico")))
     style.configure(".", background=PANEL, foreground=TEXT, font=body,
                     bordercolor=BORDER, darkcolor=PANEL, lightcolor=PANEL, troughcolor=FIELD,
-                    selectbackground=ACCENT, selectforeground=TEXT, focuscolor="#f5a4b0")
+                    selectbackground=ACCENT, selectforeground=TEXT, focuscolor="#d5a4ff")
     style.configure("Deck.TFrame", background=INK)
     style.configure("Card.TFrame", bordercolor=BORDER, borderwidth=1, relief="solid")
-    style.configure("Title.TLabel", foreground="#fff1e9", font=title)
+    style.configure("Title.TLabel", foreground="#faf7ff", font=title)
     style.configure("Muted.TLabel", foreground=MUTED)
-    style.configure("Heading.TLabel", foreground="#f2bbc8", font=(*body, "bold"))
+    style.configure("Heading.TLabel", foreground="#cf9aff", font=(*body, "bold"))
     style.configure("RankingStripe.TLabel", background=FIELD)
     sound_row_height = Font(root=window, font=body).metrics("linespace") + round(window.winfo_fpixels("8p"))
     style.configure("SoundTest.Treeview", background=FIELD, fieldbackground=FIELD, foreground=TEXT,
                     bordercolor=BORDER, rowheight=sound_row_height, font=body)
     style.map("SoundTest.Treeview", background=[("selected", ACCENT)], foreground=[("selected", TEXT)])
-    style.configure("SoundTest.Treeview.Heading", background=PANEL, foreground="#f2bbc8",
+    style.configure("SoundTest.Treeview.Heading", background=PANEL, foreground="#cf9aff",
                     font=(*body, "bold"), padding=("5p", "4p"))
     style.map("SoundTest.Treeview.Heading", background=[("active", FIELD), ("pressed", ACCENT)])
     style.configure("SoundTest.Vertical.TScrollbar", background=ACCENT, troughcolor=PANEL, arrowcolor=TEXT)
@@ -406,7 +406,7 @@ def launcher_theme(window):
         ]}),
     ])
     # Clam supplies its own selected-tab padding and light edge unless both maps are overridden.
-    tab_edge = [("selected", "focus", "#e593a5"), ("selected", "#b4657b"), ("active", "#935367"), ("!selected", BORDER)]
+    tab_edge = [("selected", "focus", "#d3a9ff"), ("selected", "#9d70be"), ("active", "#936ebb"), ("!selected", BORDER)]
     style.map("TNotebook.Tab", padding=[("selected", tab_padding)],
               background=[("selected", ACCENT), ("active", HOVER)],
               bordercolor=tab_edge, lightcolor=tab_edge, darkcolor=tab_edge)
@@ -425,21 +425,21 @@ def launcher_theme(window):
     return body
 
 
-def _art_file():
+def _art_file(slot="launcher"):
     from pathlib import Path
     base = os.environ.get("SVEA_ARTWORK") or Path(os.environ["LOCALAPPDATA"]) / "Sveakungen Arcade" / "Artwork" / "vn"
-    return Path(base) / "launcher.png"
+    return Path(base) / (slot + ".png")
 
 
-def _art_photo(master, width, height, choose=False):
+def _art_photo(master, width, height, choose=False, slot="launcher"):
     """Use Windows' image decoder so portable Python needs no Pillow dependency."""
     import subprocess
     import tempfile
     import tkinter as tk
     from tkinter import filedialog, messagebox
-    target = _art_file()
+    target = _art_file(slot)
     if choose:
-        source = filedialog.askopenfilename(parent=master, title="Choose launcher artwork",
+        source = filedialog.askopenfilename(parent=master, title=f"Choose {slot} artwork",
                                             filetypes=[("Pictures", "*.png *.jpg *.jpeg *.bmp")])
         if not source:
             return None
@@ -463,7 +463,7 @@ try {
     $g.InterpolationMode='HighQualityBicubic'
     $g.DrawImage($src,[int](($w-$a)/2),[int](($h-$b)/2),$a,$b)
     $fade=[Drawing.Drawing2D.LinearGradientBrush]::new([Drawing.Point]::new(0,0),[Drawing.Point]::new([int]($w*.58),0),[Drawing.Color]::FromArgb(245,10,14,24),[Drawing.Color]::Transparent)
-    $g.FillRectangle($fade,0,0,[int]($w*.58),$h)
+    if($env:SVEA_SLOT -eq 'launcher'){$g.FillRectangle($fade,0,0,[int]($w*.58),$h)}
     $g.Dispose()
     $out.Save($env:SVEA_OUT,[Drawing.Imaging.ImageFormat]::Png)
 }finally{$src.Dispose()}
@@ -474,7 +474,7 @@ try {
         with tempfile.TemporaryDirectory(dir=target.parent if choose else None) as temp:
             rendered = os.path.join(temp, "render.png")
             copy = os.path.join(temp, "source.png") if choose else ""
-            env = dict(os.environ, SVEA_SOURCE=source, SVEA_COPY=copy, SVEA_W=str(width),
+            env = dict(os.environ, SVEA_SLOT=slot, SVEA_SOURCE=source, SVEA_COPY=copy, SVEA_W=str(width),
                        SVEA_H=str(height), SVEA_OUT=rendered)
             shell = os.path.join(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
             subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script], env=env,
@@ -640,6 +640,36 @@ def ranking_card(parent, save_path, seed_path, practice_path, close):
     return body
 
 
+def _desktop_scale(window):
+    """Match the other launchers' 1080 x 694 client area at the current Windows DPI."""
+    import ctypes as ct
+    user = ct.windll.user32
+    dpi = user.GetDpiForWindow(ct.c_void_p(window.winfo_id())) / 96 or 1
+    rect = (ct.c_long * 4)()
+    user.SystemParametersInfoW(48, 0, ct.byref(rect), 0)
+    width = min(window.winfo_screenwidth(), rect[2] - rect[0])
+    height = min(window.winfo_screenheight(), rect[3] - rect[1])
+    fit = min(dpi, (width - 48*dpi)/1080, (height - 84*dpi)/694)
+    scale = max(0.375, int(fit * 16) / 16)
+    x = rect[0] + max(0, round((width - 1080*scale - 16*dpi)/2))
+    y = rect[1] + max(0, round((height - 694*scale - 38*dpi)/2))
+    window.geometry(f"+{x}+{y}")
+    window.resizable(False, False)
+    hwnd = ct.c_void_p(user.GetParent(ct.c_void_p(window.winfo_id())))
+    dark = ct.c_int(1)
+    ct.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ct.byref(dark), 4)
+    return scale
+
+
+def _desktop_photo(master, photo, scale):
+    import tkinter as tk
+    from fractions import Fraction
+    factor = Fraction(scale / 2)
+    result = tk.PhotoImage(master=master)
+    result.tk.call(str(result), "copy", str(photo), "-zoom", factor.numerator,
+                   "-subsample", factor.denominator)
+    return result
+
 def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram_seed_path=None,
                     practice_records_path=None, sound_data_path=None, settings_path=None):
     import tkinter as tk
@@ -651,7 +681,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         window = tk.Tk()
     window.title("Vampire Night Recomp")
     window.resizable(False, False)
-    body_font = launcher_theme(window)
+    launcher_theme(window)
     raw_mouse = tk.BooleanVar(value=settings["raw_mouse"])
     free_play = tk.BooleanVar(value=settings["free_play"])
     low_latency = tk.BooleanVar(value=settings["low_latency"])
@@ -693,7 +723,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
                       direct_fullscreen=direct_fullscreen.get(), cabinet_outputs=cabinet_outputs.get(),
                       player_mode=player_mode.current(), practice_chapter=chapter,
                       practice_entry=practice_entries(chapter)[practice_entry.current()][0],
-                      launch_practice=tabs.select() == str(practice), arcade_test=service, **bindings)
+                      launch_practice=current is practice, arcade_test=service, **bindings)
         choice.update({key: variable.get() for key, variable in options.items()})
         choice.update({key: level.get() for key, level in levels.items()})
         choice.update({key: picker.current() for key, picker in p2_pickers.items()})
@@ -751,48 +781,114 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
             bindings[key] = code
             binding_text[key].set(KEY_NAMES[code])
 
-    deck = ttk.Frame(window, padding=12, style="Deck.TFrame")
-    deck.grid()
-    panel = ttk.Frame(deck, padding=(20, 17), style="Card.TFrame", name="settings")
-    panel.grid(row=0, column=1, sticky="n")
-    heading = launcher_heading(panel)
-    heading.grid(sticky="ew", pady=(0, "10p"))
-    heading.columnconfigure(2, weight=1)
+    compact = window.winfo_screenheight() < 790 or window.winfo_screenwidth() < 1120
+    scale = _desktop_scale(window)
+
+    def px(value):
+        return round(value * scale)
+
+    violet = "#cf9aff"
+    surface = "#0e0f1d"
+    body_font = ("Segoe UI", -px(16))
+    style = ttk.Style(window)
+    style.configure(".", font=body_font)
+    style.configure("TButton", font=("Segoe UI Semibold", -px(16)), padding=(px(12), px(6)))
+    style.configure("TCheckbutton", font=body_font, padding=(0, px(3)))
+    style.configure("TCombobox", padding=(px(12), px(7)), arrowsize=px(16), arrowcolor=violet,
+                    background=FIELD, bordercolor=BORDER, darkcolor=FIELD, lightcolor=FIELD)
+    style.map("TCombobox", bordercolor=[("focus", violet), ("active", violet)],
+              fieldbackground=[("readonly", FIELD)], selectbackground=[("readonly", FIELD)],
+              selectforeground=[("readonly", TEXT)], foreground=[("disabled", MUTED), ("readonly", TEXT)])
+    style.configure("TSpinbox", fieldbackground=FIELD, foreground=TEXT, arrowcolor=violet, padding=px(4))
+    style.configure("TNotebook.Tab", font=("Segoe UI Semibold", -px(15)), width=0)
+    style.map("TNotebook.Tab", foreground=[("selected", violet)], background=[("selected", "#392c4e"), ("active", HOVER)],
+              padding=[("selected", (px(15), px(7))), ("!selected", (px(15), px(7)))])
+    style.configure("Title.TLabel", font=("Segoe UI Semibold", -px(23)))
+    style.configure("Heading.TLabel", font=("Segoe UI Semibold", -px(16)), foreground=violet)
+    style.configure("Muted.TLabel", font=("Segoe UI", -px(15)))
+    style.configure("Vertical.TScrollbar", troughcolor=PANEL, bordercolor=PANEL, background=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER, arrowcolor=TEXT, arrowsize=px(14))
+    style.map("Vertical.TScrollbar", background=[("active", ACCENT)])
+    window.option_add("*TCombobox*Listbox.font", body_font)
+
+    # Keep one window and one header while switching between Play and the settings pages.
+    home = tk.Canvas(window, width=px(1080), height=px(694), bg=INK, highlightthickness=0)
+    deck = tk.Frame(window, width=px(1080), height=px(694), bg=INK, name="settings")
+    bar = tk.Canvas(window, width=px(1080), height=px(73), bg=surface, highlightthickness=0)
+    bar.place(x=0, y=0)
+    art_tile = tk.Canvas(deck, bg=PANEL, highlightthickness=0)
+    art_tile.place(x=px(32), y=px(95), width=px(274), height=px(136))
+    art_tile.image_id = art_tile.create_image(px(137), px(68), anchor="center")
+    tk.Label(deck, text="Vampire Night", bg=INK, fg=TEXT, font=("Segoe UI Black", -px(24)),
+             anchor="w").place(x=px(32), y=px(240), width=px(274), height=px(39))
+
+    panel = tk.Frame(deck, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+    panel.place(x=px(330), y=px(95), width=px(718), height=px(500))
+    page_title = tk.Label(panel, anchor="w", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", -px(25)))
+    page_title.place(x=px(24), y=px(12), width=px(420), height=px(44))
+    tk.Label(panel, text="ARCADE  /  SETTINGS", bg=PANEL, fg=violet, anchor="e",
+             font=("Segoe UI Semibold", -px(13))).place(x=px(456), y=px(18), width=px(232), height=px(34))
+    tk.Frame(panel, bg=BORDER).place(x=px(24), y=px(67), width=px(666), height=1)
+    viewport = tk.Canvas(panel, bg=PANEL, highlightthickness=0, yscrollincrement=1)
+    viewport.place(x=px(12), y=px(76), width=px(670), height=px(410))
+    scroll = ttk.Scrollbar(panel, orient="vertical", command=viewport.yview)
+    viewport.configure(yscrollcommand=scroll.set)
+    tabs = ttk.Frame(viewport)
+    viewport.create_window(0, 0, window=tabs, anchor="nw", width=px(670))
+    graphics, gameplay, practice, controls, audio = (
+        ttk.Frame(tabs, padding=px(12), name=name)
+        for name in ("display", "gameplay", "practice", "controls", "audio")
+    )
+    sections = {graphics: "Display", gameplay: "Gameplay", practice: "Practice",
+                controls: "Controls", audio: "Audio"}
+    current = graphics
+    editing = False
+    side_card = None
+    open_panel = None
+
+    def resize_view(event=None):
+        height = tabs.winfo_reqheight()
+        viewport.configure(scrollregion=(0, 0, px(670), height))
+        if height > px(410):
+            scroll.place(x=px(689), y=px(76), width=px(17), height=px(410))
+        else:
+            scroll.place_forget()
+            viewport.yview_moveto(0)
+
+    def follow_focus(event):
+        widget = event.widget
+        if not editing or not str(widget).startswith(str(tabs) + "."):
+            return
+        y = widget.winfo_rooty() - viewport.winfo_rooty()
+        overflow = y + widget.winfo_height() - viewport.winfo_height()
+        if y < 0 or overflow > 0:
+            viewport.yview_scroll(y - 4 if y < 0 else overflow + 4, "units")
+
+    def wheel(event):
+        if editing and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox, ttk.Spinbox)):
+            viewport.yview_scroll(-int(event.delta * px(48) / 120), "units")
+
+    tabs.bind("<Configure>", resize_view)
+    window.bind("<FocusIn>", follow_focus, add="+")
+    window.bind("<MouseWheel>", wheel, add="+")
+    for key, direction in (("<Prior>", -1), ("<Next>", 1)):
+        window.bind(key, lambda event, step=direction: viewport.yview_scroll(step, "pages") if editing else None)
     def open_coffee():
         try:
             os.startfile("https://ko-fi.com/sveakungen")
         except OSError:
-            from tkinter import messagebox
-            messagebox.showerror("Ko-fi", "Could not open Ko-fi in your browser.", parent=heading)
+            messagebox.showerror("Ko-fi", "Could not open Ko-fi in your browser.", parent=window)
 
-    coffee = tk.Button(heading, text="\u2615  Buy me a coffee", command=open_coffee,
-                       font=("Segoe UI", 9), relief="flat", bd=0, cursor="hand2",
-                       fg="#f4ddb5", bg="#34242c", activebackground="#664052",
-                       activeforeground="white", padx=10, pady=4, highlightthickness=0)
-    coffee.bind("<Return>", lambda event: coffee.invoke())
-    coffee.grid(row=0, column=2, rowspan=2, sticky="e", padx=(12, 0))
-    tabs = ttk.Notebook(panel)
-    tabs.grid(sticky="ew")
-    graphics = ttk.Frame(tabs, padding=12)
-    gameplay = ttk.Frame(tabs, padding=12)
-    practice = ttk.Frame(tabs, padding=12)
-    controls = ttk.Frame(tabs, padding=("14p", "10p"))
-    audio = ttk.Frame(tabs, padding=12)
-    tabs.add(graphics, text="Display")
-    tabs.add(gameplay, text="Gameplay")
-    tabs.add(practice, text="Practice")
-    tabs.add(controls, text="Controls")
-    tabs.add(audio, text="Audio")
     graphics.columnconfigure(1, weight=1)
     gameplay.columnconfigure(1, weight=1)
     practice.columnconfigure(1, weight=1)
 
     def select_option(parent, row, key, label, options, *, width=17):
         values, labels = zip(*options)
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, "10p"), pady="4p")
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, px(14)), pady=px(5))
         option = ttk.Combobox(parent, state="readonly", values=labels, font=body_font, width=width)
         option.current(values.index(settings[key]))
-        option.grid(row=row, column=1, sticky="ew", pady="4p")
+        option.grid(row=row, column=1, sticky="ew", pady=px(5))
         return option
 
     resolution = select_option(graphics, 0, "resolution", "Resolution", RESOLUTIONS)
@@ -803,40 +899,40 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     crt = select_option(graphics, 4, "crt", "CRT preset", CRT_MODES)
     border = select_option(graphics, 5, "border", "Sinden border", BORDERS)
     ttk.Checkbutton(graphics, text="Show FPS", variable=show_fps).grid(
-        row=6, column=0, sticky="w", pady=("5p", 0))
+        row=6, column=0, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(graphics, text="VSync", variable=vsync).grid(
-        row=6, column=1, sticky="w", pady=("5p", 0))
+        row=6, column=1, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(graphics, text="Start Direct Play in fullscreen", variable=direct_fullscreen,
-                    command=lambda: save_startup_option("direct_fullscreen", direct_fullscreen)).grid(row=7, column=0, columnspan=2, sticky="w", pady=("5p", 0))
-    ttk.Checkbutton(graphics, text="Low Latency Mode", variable=low_latency).grid(row=8, column=0, sticky="w", pady=("5p", 0))
+                    command=lambda: save_startup_option("direct_fullscreen", direct_fullscreen)).grid(row=7, column=0, columnspan=2, sticky="w", pady=(px(7), 0))
+    ttk.Checkbutton(graphics, text="Low Latency Mode", variable=low_latency).grid(row=8, column=0, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(graphics, text="Bicubic smoothing", variable=options["bicubic"]).grid(
-        row=8, column=1, sticky="w", pady=("5p", 0))
+        row=8, column=1, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(graphics, text="Single-field display",
-                    variable=options["single_field"]).grid(row=9, column=0, sticky="w", pady=("5p", 0))
+                    variable=options["single_field"]).grid(row=9, column=0, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(graphics, text="Title stabilization",
-                    variable=options["title_stable"]).grid(row=9, column=1, sticky="w", pady=("5p", 0))
+                    variable=options["title_stable"]).grid(row=9, column=1, sticky="w", pady=(px(7), 0))
     difficulty = select_option(gameplay, 0, "difficulty", "Difficulty", DIFFICULTY_PRESETS, width=32)
     ttk.Label(gameplay,
               text="HP changes apply to the starting health of zombies, vampires, and villagers. "
                    "Values are relative to the default preset (E).",
-              style="Muted.TLabel", wraplength="260p", justify="left").grid(
-                  row=1, column=0, columnspan=2, sticky="w", pady=("3p", "9p"))
+              style="Muted.TLabel", wraplength=px(590), justify="left").grid(
+                  row=1, column=0, columnspan=2, sticky="w", pady=(px(4), px(13)))
     ttk.Checkbutton(gameplay, text="Free Play (no credits required)", variable=free_play).grid(
-        row=2, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+        row=2, column=0, columnspan=2, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(gameplay, text="MAME network outputs (TCP 8000)", variable=cabinet_outputs,
                     command=lambda: save_startup_option("cabinet_outputs", cabinet_outputs)).grid(
-        row=3, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+        row=3, column=0, columnspan=2, sticky="w", pady=(px(7), 0))
     ttk.Checkbutton(gameplay, text="Infinite Ammo", variable=options["infinite_ammo"]).grid(
-        row=4, column=0, sticky="w", pady=("10p", 0))
+        row=4, column=0, sticky="w", pady=(px(14), 0))
     ttk.Checkbutton(gameplay, text="Infinite Lives", variable=options["infinite_lives"]).grid(
-        row=4, column=1, sticky="w", pady=("10p", 0))
+        row=4, column=1, sticky="w", pady=(px(14), 0))
     ttk.Label(gameplay, text="With either assist enabled, arcade and practice records are not saved.",
-              style="Muted.TLabel", wraplength="260p").grid(row=5, column=0, columnspan=2, sticky="w", pady=("4p", 0))
+              style="Muted.TLabel", wraplength=px(590)).grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
     ttk.Button(gameplay, text="Arcade Test Menu", command=lambda: play(service=True)).grid(
-        row=6, column=0, columnspan=2, sticky="w", pady=("10p", 0))
+        row=6, column=0, columnspan=2, sticky="w", pady=(px(14), 0))
     ttk.Label(gameplay, text="Up / Down to select, Enter to confirm, F2 for Service. "
               "Test changes are temporary. Quit to return to normal play.",
-              style="Muted.TLabel", wraplength="260p").grid(row=7, column=0, columnspan=2, sticky="w", pady=("4p", 0))
+              style="Muted.TLabel", wraplength=px(590)).grid(row=7, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
     practice_chapter = select_option(practice, 0, "practice_chapter", "Chapter", PRACTICE_CHAPTERS)
     practice_entry = select_option(practice, 1, "practice_entry", "Start at", practice_entries(settings["practice_chapter"]))
 
@@ -850,44 +946,44 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     practice_chapter.bind("<<ComboboxSelected>>", update_practice_entries)
     update_practice_entries(None)
     ttk.Label(practice, text="Use Retry in the pause menu to restart the selected encounter.",
-              style="Muted.TLabel", wraplength="260p", justify="left").grid(
-                  row=2, column=0, columnspan=2, sticky="w", pady=("5p", 0))
+              style="Muted.TLabel", wraplength=px(590), justify="left").grid(
+                  row=2, column=0, columnspan=2, sticky="w", pady=(px(7), 0))
     controls.columnconfigure(1, weight=1)
-    ttk.Label(controls, text="Player input").grid(row=0, column=0, padx=(0, "14p"), pady=(0, "9p"), sticky="w")
+    ttk.Label(controls, text="Player input").grid(row=0, column=0, padx=(0, px(20)), pady=(0, px(13)), sticky="w")
     player_mode = ttk.Combobox(controls, state="readonly", values=PLAYER_MODES, font=body_font)
     player_mode.current(settings["player_mode"])
-    player_mode.grid(row=0, column=1, pady=(0, "9p"), sticky="ew")
+    player_mode.grid(row=0, column=1, pady=(0, px(13)), sticky="ew")
     players = ttk.Notebook(controls)
     players.grid(row=1, column=0, columnspan=2, sticky="ew")
-    player_one = ttk.Frame(players, padding=("10p", "8p"))
-    player_two = ttk.Frame(players, padding=("10p", "8p"))
-    mouse_calibration = ttk.Frame(players, padding=("10p", "8p"))
+    player_one = ttk.Frame(players, padding=(px(14), px(11)))
+    player_two = ttk.Frame(players, padding=(px(14), px(11)))
+    mouse_calibration = ttk.Frame(players, padding=(px(14), px(11)))
     players.add(player_one, text="Player 1")
     players.add(player_two, text="Player 2")
     players.add(mouse_calibration, text="Mouse Calibration")
     player_one.columnconfigure(1, weight=1)
     player_two.columnconfigure(1, weight=1)
-    control_label_gap = (0, "14p")
-    crosshair_gap = (0, "8p")
+    control_label_gap = (0, px(20))
+    crosshair_gap = (0, px(11))
 
     ttk.Label(mouse_calibration,
               text="Adjust where Player 1’s mouse shots land relative to the crosshair. "
                    "Positive values move shots right or down. Offsets scale with the game image.",
-              style="Muted.TLabel", wraplength="270p", justify="left").grid(
-                  row=0, columnspan=2, sticky="w", pady=(0, "12p"))
+              style="Muted.TLabel", wraplength=px(575), justify="left").grid(
+                  row=0, columnspan=2, sticky="w", pady=(0, px(17)))
     for row, (key, label) in enumerate(MOUSE_OFFSETS, start=1):
         ttk.Label(mouse_calibration, text=f"{label} (px)").grid(
-            row=row, column=0, sticky="w", padx=control_label_gap, pady=(0, "8p"))
+            row=row, column=0, sticky="w", padx=control_label_gap, pady=(0, px(11)))
         ttk.Spinbox(mouse_calibration, from_=-MOUSE_OFFSET_LIMIT, to=MOUSE_OFFSET_LIMIT, increment=1,
                     textvariable=mouse_offsets[key], width=6, font=body_font).grid(
-                        row=row, column=1, sticky="w", pady=(0, "8p"))
+                        row=row, column=1, sticky="w", pady=(0, px(11)))
 
     def reset_mouse_calibration():
         for value in mouse_offsets.values():
             value.set("0")
 
     ttk.Button(mouse_calibration, text="Reset calibration", command=reset_mouse_calibration).grid(
-        row=len(MOUSE_OFFSETS) + 1, columnspan=2, sticky="w", pady=("5p", 0))
+        row=len(MOUSE_OFFSETS) + 1, columnspan=2, sticky="w", pady=(px(7), 0))
 
     def crosshair_controls(parent, prefix):
         from tkinter import filedialog
@@ -901,13 +997,13 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         picker.current(styles.index(selected) if selected in styles else 0)
         picker.grid(row=0, column=1, sticky="ew", pady=crosshair_gap)
         sizing = ttk.Frame(parent)
-        sizing.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, "8p"))
+        sizing.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, px(11)))
         for index, (suffix, label) in enumerate((("sight_size", "Size (%)"), ("sight_thickness", "Thickness (%)"))):
             key = prefix + suffix
-            ttk.Label(sizing, text=label).grid(row=0, column=2 * index, padx=(0, "6p"))
+            ttk.Label(sizing, text=label).grid(row=0, column=2 * index, padx=(0, px(8)))
             ttk.Spinbox(sizing, from_=50, to=SIGHT_LIMITS[key], increment=10,
                         textvariable=sight_sizes[key], width=5, font=body_font).grid(
-                            row=0, column=2 * index + 1, padx=(0, "14p"))
+                            row=0, column=2 * index + 1, padx=(0, px(20)))
         description = tk.StringVar(value=Path(path_setting.get()).name or "PNG center is the aim point")
 
         def choose_png():
@@ -932,8 +1028,8 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
             picker.current(len(SIGHTS) - 1)
 
         ttk.Button(parent, text="Choose PNG…", command=choose_png).grid(row=2, column=0, sticky="w", padx=control_label_gap)
-        ttk.Label(parent, textvariable=description, style="Muted.TLabel", wraplength="175p").grid(
-            row=2, column=1, sticky="w", pady=(0, "8p"))
+        ttk.Label(parent, textvariable=description, style="Muted.TLabel", wraplength=px(300)).grid(
+            row=2, column=1, sticky="w", pady=(0, px(11)))
         return picker
 
     sight = crosshair_controls(player_one, "")
@@ -942,13 +1038,13 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         ttk.Label(player_one, text=label).grid(row=row, column=0, sticky="w", padx=control_label_gap)
         ttk.Button(player_one, textvariable=binding_text[key],
                    command=lambda key=key, label=label: bind_action(key, label)).grid(
-                       row=row, column=1, sticky="ew", pady="3p")
+                       row=row, column=1, sticky="ew", pady=px(3))
     ttk.Button(player_one, text="Reset bindings", command=reset_bindings).grid(
-        row=len(BINDINGS) + 3, column=1, sticky="ew", pady=("5p", "8p"))
+        row=len(BINDINGS) + 3, column=1, sticky="ew", pady=(px(7), px(11)))
     ttk.Checkbutton(player_one, text="Raw mouse input", variable=raw_mouse).grid(
-        row=len(BINDINGS) + 4, columnspan=2, sticky="w", pady="2p")
+        row=len(BINDINGS) + 4, columnspan=2, sticky="w", pady=px(3))
     ttk.Label(player_two, text="Controller buttons", style="Heading.TLabel").grid(
-        row=3, columnspan=2, sticky="w", pady=("5p", "4p"))
+        row=3, columnspan=2, sticky="w", pady=(px(7), px(6)))
     p2_pickers = {}
 
     def select_p2_button(chosen):
@@ -963,165 +1059,243 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         picker = ttk.Combobox(player_two, state="readonly", values=(f"Default ({default})", *PAD_BUTTONS[1:]),
                               font=body_font, width=19)
         picker.current(settings[key])
-        picker.grid(row=row, column=1, sticky="ew", pady="3p")
+        picker.grid(row=row, column=1, sticky="ew", pady=px(3))
         picker.bind("<<ComboboxSelected>>", lambda event, key=key: select_p2_button(key))
         p2_pickers[key] = picker
     ttk.Label(player_two, text="For two light guns, select Two Light Guns above and pull each trigger when prompted.",
-              style="Muted.TLabel", wraplength="270p", justify="left").grid(
-                  row=len(P2_BINDINGS) + 4, columnspan=2, sticky="w", pady=("9p", 0))
+              style="Muted.TLabel", wraplength=px(575), justify="left").grid(
+                  row=len(P2_BINDINGS) + 4, columnspan=2, sticky="w", pady=(px(13), 0))
     audio.columnconfigure(0, weight=1)
     for row, (key, label, _, maximum) in enumerate(VOLUMES):
         level = levels[key]
         ttk.Label(audio, text=f"{label} (%)").grid(row=2 * row, column=0, sticky="w")
         ttk.Label(audio, textvariable=level, style="Heading.TLabel").grid(row=2 * row, column=1, sticky="e")
-        ttk.Scale(audio, from_=0, to=maximum, orient="horizontal", length="170p", variable=level,
+        ttk.Scale(audio, from_=0, to=maximum, orient="horizontal", length=px(238), variable=level,
                   style="Mixer.Horizontal.TScale", takefocus=True,
                   command=lambda value, level=level: level.set(round(float(value)))).grid(
-                      row=2 * row + 1, column=0, columnspan=2, sticky="ew", pady=("2p", "10p"))
-    side_card = None
-    open_panel = None
+                      row=2 * row + 1, column=0, columnspan=2, sticky="ew", pady=(px(3), px(14)))
 
-    def toggle_side_panel(panel_name):
+    def label(x, y, text, size, color=TEXT, family="Segoe UI"):
+        parent = bar if y < 73 else home
+        parent.create_text(px(x), px(y), text=text, anchor="nw", fill=color, font=(family, -px(size)))
+
+    def action(x, y, width, height, title, command, *, primary=False, nav=False, rail=False, footer=False):
+        parent = bar if nav else deck if rail or footer else home
+        bg = violet if primary else surface if nav else FIELD
+        control = tk.Button(parent, text=title, command=command, background=bg,
+                            foreground=INK if primary else TEXT, relief="flat", borderwidth=0,
+                            activebackground="#e5c4ff" if primary else HOVER,
+                            activeforeground=INK if primary else TEXT, cursor="hand2",
+                            highlightthickness=1, highlightbackground=bg, highlightcolor="#f4dcff",
+                            anchor="w" if rail else "center", padx=px(19) if rail else 0,
+                            font=("Segoe UI Semibold", -px(18 if primary else 16)))
+        if parent is home:
+            import ctypes as ct
+            # Clip native buttons to the same rounded corners as the launcher cards.
+            gdi = ct.windll.gdi32
+            gdi.CreateRoundRectRgn.restype = ct.c_void_p
+            region = ct.c_void_p(gdi.CreateRoundRectRgn(0, 0, px(width)+1, px(height)+1, px(15), px(15)))
+            if region and not ct.windll.user32.SetWindowRgn(ct.c_void_p(control.winfo_id()), region, True):
+                gdi.DeleteObject(region)
+        control.normal = bg
+        control.bind("<Return>", lambda event: control.invoke())
+        control.bind("<Enter>", lambda event: control.configure(background="#e5c4ff" if primary else HOVER))
+        control.bind("<Leave>", lambda event: control.configure(background=control.normal))
+        control.place(x=px(x), y=px(y), width=px(width), height=px(height))
+        return control
+
+    def highlight():
+        active = info_nav if open_panel == "Game Info" else settings_nav if editing else play_nav
+        for button in (play_nav, settings_nav, info_nav):
+            button.configure(fg=violet if active is button else TEXT)
+        x = {play_nav: 212, settings_nav: 315, info_nav: 451}[active]
+        bar.coords(underline, px(x), px(70), px(x + (84 if active is play_nav else 114)), px(73))
+        if editing:
+            art_button.place(x=px(580), y=px(12), width=px(144), height=px(47))
+            reset_button.place(x=px(728), y=px(12), width=px(135), height=px(47))
+        else:
+            art_button.place_forget()
+            reset_button.place_forget()
+        for section, button in section_buttons.items():
+            selected = current is section and not open_panel
+            button.normal = "#392c4e" if selected else FIELD
+            button.configure(fg=violet if selected else TEXT, bg=button.normal, highlightbackground=button.normal)
+        if open_panel:
+            marker.place_forget()
+        else:
+            marker.place(x=px(32), y=px(295 + 61 * list(sections).index(current)), width=px(4), height=px(52))
+            marker.lift()
+
+    def close_tool():
         nonlocal side_card, open_panel
-        settings_x = panel.winfo_rootx()
-        y = window.winfo_y()
         if side_card is not None:
             side_card.destroy()
             side_card = None
-            side_buttons[open_panel].configure(text=open_panel)
-        open_panel = None if open_panel == panel_name else panel_name
-        if open_panel is not None:
-            close = lambda: toggle_side_panel(panel_name)
-            if open_panel == "Ranking":
-                side_card = ranking_card(deck, arcade_sram_path, arcade_sram_seed_path, practice_records_path, close)
-            elif open_panel == "Sound Test":
-                side_card = sound_test_card(deck, sound_data_path, close)
-            else:
-                side_card = game_info_card(deck, binding_text, close)
-            side_card.grid(row=0, column=0, sticky="n", padx=(0, 10))
-            side_buttons[open_panel].configure(text=f"Hide {open_panel}")
-        window.update_idletasks()
-        width = window.winfo_reqwidth()
-        x = settings_x - panel.winfo_x() - deck.winfo_x()
-        x = min(max(x, 12), max(12, window.winfo_screenwidth() - width - 12))
-        window.geometry(f"+{x}+{max(y, 12)}")
-
-    actions = ttk.Frame(panel)
-    actions.grid(sticky="ew", pady=(10, 0))
-    actions.columnconfigure(3, weight=1)
-    side_buttons = {}
-    for column, title in enumerate(("Game Info", "Ranking", "Sound Test")):
-        side_button = ttk.Button(actions, text=title, command=lambda title=title: toggle_side_panel(title))
-        side_button.grid(row=0, column=column, padx=(0, 8))
-        side_buttons[title] = side_button
-    button = ttk.Button(actions, text="Start Game", style="Play.TButton", command=play)
-    button.grid(row=0, column=3, sticky="ew")
-    button.bind("<Return>", lambda event: play())
-    tabs.bind("<<NotebookTabChanged>>", lambda event: button.configure(
-        text="Start Practice" if tabs.select() == str(practice) else "Start Game"))
-    if not owns_window:
-        window.bind("<Escape>", lambda event: toggle_side_panel(open_panel) if open_panel else window.destroy())
-        return choice
-
-    # Keep the settings editor and the direct-play path independent of the home view.
-    compact = window.winfo_screenheight() < 790 or window.winfo_screenwidth() < 1120
-    scale = 2 / 3 if compact else 1
-    def px(value):
-        return round(value * scale)
-
-    home = tk.Canvas(window, width=px(1080), height=px(694), bg=INK, highlightthickness=0)
-    violet = "#cf9aff"
-
-    def label(x, y, text, size, color=TEXT, family="Segoe UI"):
-        home.create_text(px(x), px(y), text=text, anchor="nw", fill=color, font=(family, -px(size)))
-
-    def action(x, y, width, height, title, command, *, primary=False, nav=False):
-        bg = violet if primary else "#15161b" if nav else "#2b2935"
-        control = tk.Button(home, text=title, command=command, background=bg,
-                            foreground=INK if primary else TEXT, relief="flat", borderwidth=0,
-                            activebackground=HOVER, activeforeground=TEXT, cursor="hand2",
-                            font=("Segoe UI Semibold", -px(18 if primary else 16)))
-        control.bind("<Return>", lambda event: control.invoke())
-        control.bind("<Enter>", lambda event: control.configure(background="#e5c4ff" if primary else HOVER))
-        control.bind("<Leave>", lambda event: control.configure(background=bg))
-        home.create_window(px(x), px(y), anchor="nw", width=px(width), height=px(height), window=control)
-        return control
+        open_panel = None
 
     def show_home():
-        if open_panel:
-            toggle_side_panel(open_panel)
+        nonlocal editing
+        close_tool()
+        editing = False
         deck.grid_remove()
         home.grid(row=0, column=0)
-        window.eval("tk::PlaceWindow . center")
+        highlight()
         start.focus_set()
 
-    def edit(tab=graphics, side=None):
-        home.grid_remove()
-        deck.grid()
-        tabs.select(tab)
-        window.eval("tk::PlaceWindow . center")
+    def edit(tab=None, side=None):
+        nonlocal current, editing, side_card, open_panel
+        close_tool()
+        current.pack_forget()
+        current = current if tab is None else tab
+        if not editing:
+            home.grid_remove()
+            deck.grid(row=0, column=0)
+            editing = True
+            refresh_tile()
+        open_panel = side
         if side:
-            toggle_side_panel(side)
-        tabs.focus_set()
+            def close():
+                edit(current)
+            if side == "Ranking":
+                side_card = ranking_card(tabs, arcade_sram_path, arcade_sram_seed_path, practice_records_path, close)
+            elif side == "Sound Test":
+                side_card = sound_test_card(tabs, sound_data_path, close)
+            else:
+                side_card = game_info_card(tabs, binding_text, close)
+            side_card.pack(fill="x")
+        else:
+            current.pack(fill="x")
+        page_title.configure(text=side or sections[current])
+        launch.configure(text="Start Practice" if current is practice else "Start Game")
+        highlight()
+        section_buttons[current].focus_set()
+        tabs.update_idletasks()
+        resize_view()
+        viewport.yview_moveto(0)
+
+    def advance(offset):
+        pages = list(sections)
+        edit(pages[(pages.index(current) + offset) % len(pages)])
+        return "break"
 
     def arcade():
-        tabs.select(gameplay)
+        nonlocal current
+        current = gameplay
         play()
 
     def back(event=None):
         if open_panel:
-            toggle_side_panel(open_panel)
-        elif deck.winfo_ismapped():
+            edit(current)
+        elif editing:
             show_home()
         else:
             window.destroy()
+        return "break"
 
-    home.create_rectangle(0, 0, px(1080), px(73), fill="#15161b", outline="")
+    section_buttons = {}
+    for i, (section, title) in enumerate(sections.items()):
+        button = action(32, 295 + i * 61, 274, 52, title, lambda target=section: edit(target), rail=True)
+        button.bind("<Up>", lambda event: advance(-1))
+        button.bind("<Down>", lambda event: advance(1))
+        section_buttons[section] = button
+    marker = tk.Frame(deck, bg=violet)
+    tk.Frame(deck, bg=BORDER).place(x=px(32), y=px(619), width=px(1016), height=1)
+    action(32, 636, 274, 43, "‹   Back to Play", show_home, footer=True)
+    action(330, 636, 175, 43, "Ranking", lambda: edit(side="Ranking"), footer=True)
+    action(516, 636, 175, 43, "Sound Test", lambda: edit(side="Sound Test"), footer=True)
+    launch = action(708, 632, 340, 51, "Start Game", play, primary=True, footer=True)
+    window.bind("<Control-Tab>", lambda event: advance(1) if editing else None)
+    window.bind("<Control-Shift-Tab>", lambda event: advance(-1) if editing else None)
+
     for x, color in zip((32, 46, 60), (ACCENT, violet, "#ffda99")):
-        home.create_polygon(*(px(i) for i in (x,22,x+10,22,x+21,37,x+10,52,x,52,x+11,37)),
-                            fill=color)
+        bar.create_polygon(*(px(i) for i in (x,22,x+10,22,x+21,37,x+10,52,x,52,x+11,37)), fill=color)
     label(92, 12, "VN", 21, family="Segoe UI Black")
     label(92, 40, "A R C A D E", 11, violet)
-    label(232, 24, "▷   Play", 16, violet)
-    home.create_rectangle(px(216), px(70), px(300), px(73), fill=violet, outline="")
-    action(310, 12, 132, 47, "Settings", edit, nav=True)
-    action(443, 12, 132, 47, "Game Info", lambda: edit(controls, "Game Info"), nav=True)
+    play_nav = action(205, 12, 100, 47, "▷   Play", show_home, nav=True)
+    settings_nav = action(310, 12, 125, 47, "Settings", edit, nav=True)
+    info_nav = action(443, 12, 132, 47, "Game Info", lambda: edit(side="Game Info"), nav=True)
     action(951, 12, 96, 47, "Quit   ×", window.destroy, nav=True)
+    underline = bar.create_rectangle(0, 0, 0, 0, fill=violet, outline="")
+
     home.create_rectangle(px(32), px(95), px(1048), px(485), fill=PANEL, outline=BORDER)
     home.art = None
     art = Path(__file__).with_name("castle.png")
     if art.is_file():
         source = tk.PhotoImage(master=window, file=str(art))
-        home.art = source.subsample(3 if compact else 2)
+        home.art = _desktop_photo(window, source, scale)
     if os.environ.get("SVEA_HIDE_DEFAULTS") == "1":
         home.art = None
     default_art = home.art
     home.art = _art_photo(window, px(1016), px(390)) or default_art
     artwork_id = home.create_image(px(540), px(290), image=home.art or "")
+
+    for x, dx in ((32, 1), (1048, -1)):
+        for y, dy in ((95, 1), (485, -1)):
+            mask = [(-2,-2), (19,-2), (18,0), (10,2), (5,5), (2,10), (0,18), (-2,19)]
+            home.create_polygon(*[v for a,b in mask for v in (px(x+a*dx),px(y+b*dy))], fill=INK)
+    settings_picture = None
+    tile_loaded = False
+
+    def refresh_tile():
+        nonlocal tile_loaded, settings_picture
+        if not tile_loaded:
+            settings_picture = _art_photo(window, px(274), px(136), slot="settings")
+            tile_loaded = True
+        fallback = home.art.subsample(3) if home.art else None
+        art_tile.picture = settings_picture or fallback
+        art_tile.itemconfigure(art_tile.image_id, image=art_tile.picture or "")
+
     def change_art(reset=False):
+        nonlocal settings_picture
+        slot = "settings" if editing else "launcher"
         if reset:
-            _art_file().unlink(missing_ok=True)
-            home.art = default_art
+            try:
+                _art_file(slot).unlink(missing_ok=True)
+            except OSError as error:
+                messagebox.showerror("Artwork", str(error), parent=window)
+                return
+            picture = None
         else:
-            home.art = _art_photo(window, px(1016), px(390), True) or home.art
-        home.itemconfigure(artwork_id, image=home.art or "")
-    action(580, 12, 130, 47, "Artwork", change_art, nav=True)
-    action(718, 12, 135, 47, "Reset art", lambda: change_art(True), nav=True)
-    label(62, 125, "ARCADE  /  LOCAL PLAY", 13, violet, "Segoe UI Semibold")
-    label(60, 157, "Vampire Night", 34, family="Segoe UI Black")
-    start = action(62, 254, 306, 62, "Play Arcade", arcade, primary=True)
-    action(62, 328, 306, 62, "Practice", lambda: edit(practice))
-    label(34, 508, "ARCADE TOOLS", 13, violet, "Segoe UI Semibold")
-    action(32, 541, 152, 54, "Ranking", lambda: edit(gameplay, "Ranking"))
-    action(195, 541, 152, 54, "Sound Test", lambda: edit(audio, "Sound Test"))
-    action(358, 541, 176, 54, "Arcade Test Menu", lambda: play(service=True))
-    home.create_line(px(32), px(619), px(1048), px(619), fill=BORDER)
-    label(34, 644, "Tab    Navigate         Enter    Select         Esc    Back", 15, MUTED)
-    action(880, 636, 168, 40, "Buy me a coffee", open_coffee)
-    ttk.Button(heading, text="‹  Home", command=show_home).grid(row=0, column=3, rowspan=2, padx=(8, 0))
+            width, height = (274, 136) if editing else (1016, 390)
+            picture = _art_photo(window, px(width), px(height), True, slot)
+            if not picture:
+                return
+        if editing:
+            settings_picture = picture
+            refresh_tile()
+        else:
+            home.art = picture or default_art
+            home.itemconfigure(artwork_id, image=home.art or "")
+
+    art_button = action(580, 12, 144, 47, "Settings art", change_art, nav=True)
+    reset_button = action(728, 12, 135, 47, "Reset art", lambda: change_art(True), nav=True)
+    label(61, 124, "LOCAL PLAY", 12, violet, "Segoe UI Semibold")
+    label(59, 149, "Vampire Night", 33, family="Segoe UI Black")
+    info = action(61, 211, 306, 68, "ℹ     Game Info                     ›", lambda: edit(side="Game Info"))
+    info.configure(background="#151429", highlightbackground=BORDER, highlightthickness=1)
+    info.normal = "#151429"
+    label(61, 295, "Choose Practice to replay a chapter.", 14, MUTED)
+    label(61, 316, "Open Settings to adjust your controls.", 14, MUTED)
+    start = action(61, 347, 306, 53, "▷   Play Arcade", arcade, primary=True)
+    action(61, 410, 148, 44, "Practice", lambda: edit(practice))
+    action(219, 410, 148, 44, "Ranking", lambda: edit(gameplay, "Ranking"))
+    label(32, 508, "Quick guide", 20, TEXT, "Segoe UI Semibold")
+    action(370, 504, 132, 32, "Artwork", change_art)
+    action(512, 504, 132, 32, "Reset art", lambda: change_art(True))
+    action(909, 504, 139, 32, "Sound Test", lambda: edit(audio, "Sound Test"))
+    action(710, 504, 188, 32, "Arcade Test Menu", lambda: play(service=True))
+    for x, key, description in [(32, "Tab", "Navigate"), (286, "Enter", "Select"),
+                                (540, "↑  ↓", "Move"), (794, "Esc", "Back")]:
+        home.create_rectangle(px(x), px(560), px(x+70), px(600), fill="#1e2239", outline="#454865")
+        home.create_text(px(x+35), px(580), text=key, fill=TEXT, font=("Segoe UI Semibold", -px(14)))
+        label(x+82, 570, description, 14, MUTED)
+    home.create_line(px(32), px(637), px(1048), px(637), fill=BORDER)
+    label(32, 655, "VAMPIRE NIGHT    /    ARCADE", 13, MUTED)
+    action(880, 644, 168, 40, "Buy me a coffee", open_coffee)
     window.bind("<Escape>", back)
     show_home()
-    window.mainloop()
+    if owns_window:
+        window.mainloop()
     return choice
 
 
@@ -1257,6 +1431,7 @@ def main():
         settings["practice_entry"] = options.practice_entry or "start"
         if settings["practice_entry"] not in dict(practice_entries(options.chapter)):
             parser.error("This practice entry is unavailable for the selected chapter")
+    options.direct_play = options.direct_play or os.environ.get("SVEA_LAUNCH_MODE") == "direct"
     interactive = not (options.check or options.direct_play or options.resolution or launch_practice)
     service = False
     if interactive:

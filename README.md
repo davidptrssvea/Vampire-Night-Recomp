@@ -4,6 +4,18 @@ An unofficial Windows recompilation of the Namco System 246 arcade version of **
 
 [Windows downloads](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases) · [Building from source](BUILDING.md)
 
+## v0.1.14 · Windowed launcher and settings artwork
+
+The launcher and settings now share a centered, regular window. You can bring other apps in front of it. Your in-game display mode stays independent.
+
+Use **Artwork** on the home screen to change the launcher background. You can also choose and reset a separate settings image. Restoring the default artwork keeps your gameplay settings.
+
+The 21:9 preview still supports 2560×1080 and 3440×1440.
+
+Run **Vampire-Night-Recomp-Windows.exe** to update your installation.
+
+Game files are not included.
+
 ## v0.1.13 · Launcher artwork and ultrawide gameplay
 
 Choose **Artwork** on the launcher home screen to use your own background. You can restore the built-in image without changing your game settings.
