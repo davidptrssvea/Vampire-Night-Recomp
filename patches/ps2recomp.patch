@@ -3699,7 +3699,7 @@ index 0000000..faa9fba
 +        const float aspect = vpn3::selectedAspect();
 +        if (aspect == 16.0f / 9.0f)
 +            config.aspect = KzgsAspect::Ratio16_9;
-+        vpn3::lightgunAspectWidth().store(aspect == 16.0f / 9.0f ? 16 : aspect == 14.0f / 9.0f ? 14 : 4,
++        vpn3::lightgunAspectWidth().store(aspect > 2.f ? (aspect > 2.38f ? 43 : 64) : aspect == 16.0f / 9.0f ? 16 : aspect == 14.0f / 9.0f ? 14 : 4,
 +                                         std::memory_order_relaxed);
 +        const char *vsync = std::getenv("VPN3_VSYNC");
 +        config.vsync = vsync && std::string_view(vsync) == "1";
@@ -3750,7 +3750,7 @@ index 0000000..faa9fba
 +            std::fprintf(stderr, "[GS] Direct3D 11 initialization failed: %s\n", error.c_str());
 +            return false;
 +        }
-+        kzgsSetWideRatio(aspect == 14.0f / 9.0f ? aspect : 0.0f);
++        kzgsSetWideRatio((aspect > 2.f || aspect == 14.0f / 9.0f) ? aspect : 0.0f);
 +        std::fprintf(stderr, "[GS] Direct3D 11 enabled (internal raster scale %dx)\n", config.upscale);
 +        std::fprintf(stderr, "[GS] AA=%s AF=%d\n", config.fxaa ? "FXAA" : "off", config.anisotropy);
 +        std::fprintf(stderr, "[GS] VSync %s\n", config.vsync ? "on" : "off");
@@ -3829,7 +3829,7 @@ index 0000000..faa9fba
 +        storeRegister(0x1010u, registers.imr);
 +        storeRegister(0x1040u, registers.busdir);
 +        storeRegister(0x1080u, registers.siglblid);
-+        kzgsVsync((csr & 0x2000u) == 0u ? 1 : 0, true, vpn3::selectedAspect() == 14.0f / 9.0f);
++        kzgsVsync((csr & 0x2000u) == 0u ? 1 : 0, true, vpn3::selectedAspect() > 2.f || vpn3::selectedAspect() == 14.0f / 9.0f);
 +    }
 +
 +    bool readFrame(std::vector<uint8_t> &pixels, uint32_t &width, uint32_t &height,
@@ -9471,7 +9471,7 @@ new file mode 100644
 index 0000000..960c7da
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vpn3_aspect.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,27 @@
 +#pragma once
 +
 +#include <cstdlib>
@@ -9490,6 +9490,10 @@ index 0000000..960c7da
 +                return std::string_view(test) == "14:9" ? 14.0f / 9.0f : 16.0f / 9.0f;
 +        }
 +        const char* value = std::getenv("VPN3_ASPECT_RATIO");
++        if (value && std::string_view(value) == "21:9") {
++            const char *res = std::getenv("VPN3_RESOLUTION");
++            return res && std::string_view(res) == "uw1440" ? 43.f/18.f : 64.f/27.f;
++        }
 +        return value && std::string_view(value) == "16:9" ? 16.0f / 9.0f : arcadeAspect;
 +    }();
 +    return aspect;
@@ -9500,7 +9504,7 @@ new file mode 100644
 index 0000000..e551f1b
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vpn3_resolution.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,35 @@
 +#pragma once
 +
 +#include <array>
@@ -9518,11 +9522,13 @@ index 0000000..e551f1b
 +        int rasterScale;
 +    };
 +
-+    inline constexpr std::array<Resolution, 4> resolutions{{
++    inline constexpr std::array<Resolution, 6> resolutions{{
 +        {"original", "Original", 640, 448, 1},
 +        {"720p", "720p", 1280, 720, 2},
 +        {"1080p", "1080p", 1920, 1080, 3},
 +        {"4k", "4K", 3840, 2160, 5},
++        {"uw1080", "2560x1080", 2560, 1080, 4},
++        {"uw1440", "3440x1440", 3440, 1440, 5},
 +    }};
 +
 +    inline const Resolution &selectedResolution()

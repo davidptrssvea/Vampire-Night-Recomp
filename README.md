@@ -4,6 +4,18 @@ An unofficial Windows recompilation of the Namco System 246 arcade version of **
 
 [Windows downloads](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases) · [Building from source](BUILDING.md)
 
+## v0.1.13 · Launcher artwork and ultrawide gameplay
+
+Choose **Artwork** on the launcher home screen to use your own background. You can restore the built-in image without changing your game settings.
+
+### 21:9 ultrawide preview
+
+Select **21:9 (Preview)** and **2560×1080** or **3440×1440** in the launcher before starting. The camera shows more of the scene on both sides. HUD placement and aiming follow the wider view. Also adjusts the sky in the opening snowfield. Tested in gameplay with simulated input at both sizes. Other stages and physical light guns still need testing.
+
+Run **Vampire-Night-Recomp-Windows.exe** and update your existing installation.
+
+Game files are not included.
+
 ## Support the project
 
 Enjoying Vampire Night? If you'd like to help me keep testing light guns and tracking down display issues, you can [buy me a coffee on Ko-fi](https://ko-fi.com/sveakungen). Contributions are optional. Thanks for playing and sharing your feedback!

@@ -24,9 +24,9 @@ RESOLUTIONS = (
     ("original", "Original"),
     ("720p", "720p"),
     ("1080p", "1080p"),
-    ("4k", "4K"),
+    ("4k", "4K"), ("uw1080", "2560 x 1080"), ("uw1440", "3440 x 1440"),
 )
-ASPECT_RATIOS = (("4:3", "4:3 (Original)"), ("16:9", "16:9 (Preview)"))
+ASPECT_RATIOS = (("4:3", "4:3 (Original)"), ("16:9", "16:9 (Preview)"), ("21:9", "21:9 (Preview)"))
 # Health adjustments from the arcade gameplay overlay's difficulty table.
 DIFFICULTY_PRESETS = (
     ("A", "A · Easy / Easy (−100 HP)"),
@@ -423,6 +423,70 @@ def launcher_theme(window):
     window.option_add("*TCombobox*Listbox.font", body)
     mixer_fader_style(window, style)
     return body
+
+
+def _art_file():
+    from pathlib import Path
+    base = os.environ.get("SVEA_ARTWORK") or Path(os.environ["LOCALAPPDATA"]) / "Sveakungen Arcade" / "Artwork" / "vn"
+    return Path(base) / "launcher.png"
+
+
+def _art_photo(master, width, height, choose=False):
+    """Use Windows' image decoder so portable Python needs no Pillow dependency."""
+    import subprocess
+    import tempfile
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    target = _art_file()
+    if choose:
+        source = filedialog.askopenfilename(parent=master, title="Choose launcher artwork",
+                                            filetypes=[("Pictures", "*.png *.jpg *.jpeg *.bmp")])
+        if not source:
+            return None
+    elif target.is_file():
+        source = str(target)
+    else:
+        return None
+    script = r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Drawing
+$src=[Drawing.Image]::FromFile($env:SVEA_SOURCE)
+try {
+    if($env:SVEA_COPY){$src.Save($env:SVEA_COPY,[Drawing.Imaging.ImageFormat]::Png)}
+    $w=[int]$env:SVEA_W
+    $h=[int]$env:SVEA_H
+    $out=[Drawing.Bitmap]::new($w,$h)
+    $g=[Drawing.Graphics]::FromImage($out)
+    $factor=[Math]::Max($w/$src.Width,$h/$src.Height)
+    $a=[int]($src.Width*$factor)
+    $b=[int]($src.Height*$factor)
+    $g.InterpolationMode='HighQualityBicubic'
+    $g.DrawImage($src,[int](($w-$a)/2),[int](($h-$b)/2),$a,$b)
+    $fade=[Drawing.Drawing2D.LinearGradientBrush]::new([Drawing.Point]::new(0,0),[Drawing.Point]::new([int]($w*.58),0),[Drawing.Color]::FromArgb(245,10,14,24),[Drawing.Color]::Transparent)
+    $g.FillRectangle($fade,0,0,[int]($w*.58),$h)
+    $g.Dispose()
+    $out.Save($env:SVEA_OUT,[Drawing.Imaging.ImageFormat]::Png)
+}finally{$src.Dispose()}
+"""
+    try:
+        if choose:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent if choose else None) as temp:
+            rendered = os.path.join(temp, "render.png")
+            copy = os.path.join(temp, "source.png") if choose else ""
+            env = dict(os.environ, SVEA_SOURCE=source, SVEA_COPY=copy, SVEA_W=str(width),
+                       SVEA_H=str(height), SVEA_OUT=rendered)
+            shell = os.path.join(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script], env=env,
+                           creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=20)
+            photo = tk.PhotoImage(master=master, file=rendered)
+            if choose:
+                os.replace(copy, target)
+            return photo
+    except (OSError, tk.TclError, subprocess.SubprocessError):
+        if choose:
+            messagebox.showerror("Artwork", "Could not import that image.", parent=master)
+        return None
 
 
 def launcher_heading(parent):
@@ -1024,11 +1088,25 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     action(443, 12, 132, 47, "Game Info", lambda: edit(controls, "Game Info"), nav=True)
     action(951, 12, 96, 47, "Quit   ×", window.destroy, nav=True)
     home.create_rectangle(px(32), px(95), px(1048), px(485), fill=PANEL, outline=BORDER)
+    home.art = None
     art = Path(__file__).with_name("castle.png")
     if art.is_file():
         source = tk.PhotoImage(master=window, file=str(art))
         home.art = source.subsample(3 if compact else 2)
-        home.create_image(px(540), px(290), image=home.art)
+    if os.environ.get("SVEA_HIDE_DEFAULTS") == "1":
+        home.art = None
+    default_art = home.art
+    home.art = _art_photo(window, px(1016), px(390)) or default_art
+    artwork_id = home.create_image(px(540), px(290), image=home.art or "")
+    def change_art(reset=False):
+        if reset:
+            _art_file().unlink(missing_ok=True)
+            home.art = default_art
+        else:
+            home.art = _art_photo(window, px(1016), px(390), True) or home.art
+        home.itemconfigure(artwork_id, image=home.art or "")
+    action(580, 12, 130, 47, "Artwork", change_art, nav=True)
+    action(718, 12, 135, 47, "Reset art", lambda: change_art(True), nav=True)
     label(62, 125, "ARCADE  /  LOCAL PLAY", 13, violet, "Segoe UI Semibold")
     label(60, 157, "Vampire Night", 34, family="Segoe UI Black")
     start = action(62, 254, 306, 62, "Play Arcade", arcade, primary=True)

@@ -315,7 +315,7 @@ index 644561a..84512f2 100644
 +	void DrawDisplay(KzgsPauseSettings& settings, float width)
 +	{
 +		ImGui::PushItemWidth(width);
-+		ImGui::Combo("Resolution", &settings.resolution, "Original\0" "720p\0" "1080p\0" "4K\0");
++		ImGui::Combo("Resolution", &settings.resolution, "Original\0" "720p\0" "1080p\0" "4K\0" "2560 x 1080\0" "3440 x 1440\0");
 +		ImGui::TextDisabled("Resolution takes effect when you resume.");
 +		ImGui::Spacing();
 +		ImGui::Combo("CRT preset", &settings.crt, [](void*, int index) { return vpn3::crtProfiles[index].label; },
@@ -1024,7 +1024,7 @@ new file mode 100644
 index 0000000..c438c87
 --- /dev/null
 +++ b/ext/kzgs/include/vpn3_lightgun_frame.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,59 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -1071,6 +1071,12 @@ index 0000000..c438c87
 +    const int white = std::max(1, (unit * strength * 2 + 5000) / 10000);
 +    const int padding = black + white;
 +    const int ratioWidth = lightgunAspectWidth().load(std::memory_order_relaxed);
++    if (ratioWidth==64 || ratioWidth==43) {
++        const double ratio=ratioWidth==64 ? 64./27. : 43./18.;
++        const int w=std::min(width-2*padding,int((height-2*padding)*ratio+.5));
++        const int h=int(w/ratio+.5);
++        return {black,white,(width-w)/2,(height-h)/2,w,h};
++    }
 +    const int ratioHeight = ratioWidth == 4 ? 3 : 9;
 +    const int scale = std::min((width - 2 * padding) / ratioWidth, (height - 2 * padding) / ratioHeight);
 +    const int imageWidth = ratioWidth * scale;
