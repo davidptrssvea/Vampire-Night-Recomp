@@ -116,7 +116,7 @@ def main():
         archive.write(installed, "installed-launcher.exe")
         archive.write(direct, "direct-play.exe")
         archive.write(PORTABLE / "README.md", "README.md")
-        archive.write(PROTOTYPE / "WINDOWS-PREVIEW.md", "BUILDING.md")
+        archive.write(ROOT / "BUILDING.md", "BUILDING.md")
         archive.write(SOURCES, "Source.zip")
         archive.write(ROOT / "outputs/castle.png", "outputs/castle.png")
         archive.write(ROOT / "outputs/Starta-Vampire-Night-snabbare.pyw", "outputs/Starta-Vampire-Night-snabbare.pyw")

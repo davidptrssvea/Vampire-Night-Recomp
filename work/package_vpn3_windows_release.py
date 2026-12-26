@@ -86,10 +86,11 @@ def main():
     portable = OUTPUTS / "vpn3-prototype/portable"
     with ZipFile(archive_path, "w", compression=ZIP_DEFLATED, compresslevel=8) as archive:
         archive.write(portable / "README.md", "README.md")
-        archive.write(OUTPUTS / "vpn3-prototype/WINDOWS-PREVIEW.md", "BUILDING.md")
+        archive.write(ROOT / "BUILDING.md", "BUILDING.md")
         archive.write(OUTPUTS / "Starta-Vampire-Night-snabbare.pyw", "outputs/Starta-Vampire-Night-snabbare.pyw")
         archive.writestr("Start-Vampire-Night.cmd",
                          '@echo off\r\nstart "" pythonw.exe "%~dp0outputs\\Starta-Vampire-Night-snabbare.pyw"\r\n')
+        archive.write(OUTPUTS / "castle.png", "outputs/castle.png")
         for name in PROTOTYPE_FILES:
             archive.write(OUTPUTS / "vpn3-prototype" / name, f"outputs/vpn3-prototype/{name}")
         for path in sorted(portable.iterdir()):
@@ -101,7 +102,8 @@ def main():
         for name in ("ps2recomp-vpn3-graphics.patch", "vpn3-controls.patch", "kzgs-windows-presentation.patch", "vpn3-fields.patch",
                      "pcsx2-windows-presentation.patch", "vpn3-bicubic.patch"):
             path = f"patches/{name}"
-            archive.write(ROOT / path, path)
+            # Windows checkouts can convert patch context to CRLF, breaking git apply.
+            archive.writestr(path, (ROOT / path).read_bytes().replace(b"\r\n", b"\n"))
         for name, make_patch in (
             ("ps2recomp.patch", lambda: git_patch(UPSTREAM, ".")),
             ("kzgs.patch", lambda: git_patch(KILLZONE, "ext/kzgs")),
@@ -109,7 +111,8 @@ def main():
             ("pcsx2.patch", pcsx2_patch),
         ):
             saved_patch = ROOT / "patches" / name
-            archive.writestr(f"patches/{name}", saved_patch.read_bytes() if saved_patch.is_file() else make_patch())
+            data = saved_patch.read_bytes() if saved_patch.is_file() else make_patch()
+            archive.writestr(f"patches/{name}", data.replace(b"\r\n", b"\n"))
         primary_licenses = (
             (UPSTREAM / "LICENSE", "PS2Recomp"), (KILLZONE / "LICENSE", "KillzoneRecomp"),
             (PCSX2 / "COPYING.GPLv3", "PCSX2"), (WORK / "libchdr-ref/LICENSE.txt", "libchdr"),

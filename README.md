@@ -78,7 +78,7 @@ On first setup, the recompiler translates the arcade game's MIPS CPU code into C
 ## Features
 
 - **Video and CRT.** Original, 720p, 1080p and 4K output presets with higher internal rendering scales. Original 4:3 and preview 16:9, FXAA, up to 16× anisotropic filtering, and Arcade, Soft and Sharp CRT shader presets.
-- **Controls.** Mouse and keyboard, controllers, local two-player co-op, Raw Input and rebindable controls. Each player can choose crosshair size, thickness, a high-contrast style or a custom PNG.
+- **Controls.** Mouse and keyboard, controllers, local two-player co-op, Raw Input and rebindable controls. Each player can select **Crosshair → Off** or choose crosshair size, thickness, a high-contrast style or a custom PNG.
 - **Arcade play.** Free Play, nine difficulty presets, persistent arcade rankings and a Ranking screen in the launcher.
 - **Practice.** Chapter and boss starts, quick retries, best chapter scores and boss clear times.
 - **Audio and information.** Separate master, music, voice and effects levels. Game Info covers controls and scoring. Sound Test plays original music, dialogue and named sound effects from your dump through Windows audio.
@@ -91,7 +91,7 @@ On first setup, the recompiler translates the arcade game's MIPS CPU code into C
 - **Title stabilization** optionally blends adjacent frames during the logo and opening/title sequence. It can soften motion and is off by default. Gameplay keeps its usual display settings.
 - **Display → Single-field display** uses bob deinterlacing. It can reduce vertical detail during gameplay.
 - **Display → Low Latency Mode** samples aim and trigger closer to shot processing for both players. The measured two-tick reduction is internal to the game. Device and screen latency still apply.
-- **Gameplay → Infinite Ammo / Infinite Lives** replenishes both players during play. Either option disables saving arcade and practice records for that session, including Direct Play. Turn both off for ranked play.
+- **Gameplay → Infinite Ammo / Infinite Lives** replenishes both players during play. Either option disables saving arcade and practice records for that session, including Direct Play. Turn all assists off for ranked play.
 - **Gameplay → Arcade Test Menu** starts the original menu in a temporary session. Use Up, Down, Enter and F2 (Service). Quit the game to leave the test session. Operator changes are discarded and the session has no access to the saved rankings.
 
 ## Cabinet setup
@@ -103,6 +103,10 @@ On first setup, the recompiler translates the arcade game's MIPS CPU code into C
 For recoil and start button lamps on Windows, enable **Gameplay → MAME network outputs (TCP 8000)**. Network clients connect to `127.0.0.1:8000`. Classic MAMEHooker detects the game through Windows messages. Both use the game name `vnight`. In your `vnight.ini` profile, map `P1_GunRecoil` and `P2_GunRecoil` to the guns, and `P1_LmpStart` and `P2_LmpStart` to the lamps. Direct Play uses the same setting.
 
 For mouse and controller co-op, select **Mouse + Controller**. For two controllers, use **Automatic**. Open **Controls → Player 2** for the second player's bindings. Dual-gun routing has been tested with simulated devices. Feedback from physical two-gun setups is welcome.
+
+For normal arcade play as Player 2, select **Controls → Player input → Solo P2 (Mouse + Keyboard)** before joining. Use your usual coin, Start, shoot and reload bindings. The mouse keeps the Player 1 sight and offsets. Practice and Test Menu use Player 1.
+
+Enable **Gameplay → Rapid Fire** to repeat shots while holding the mouse or keyboard Shoot binding on screen. Reload normally. This assist disables arcade and practice record saving, including Direct Play. Dual light guns and gamepads retain manual fire.
 
 For solo play with other devices plugged in, choose **Controls → Player input → Single Player (Player 2 Off)**. Turn on **VSync** under **Display** to reduce tearing. Use **Choose PNG…** under either player's controls to import a transparent crosshair up to 512 × 512 pixels. The center of the image is the aiming point. The size setting applies to every style. Thickness applies to the built-in sights.
 

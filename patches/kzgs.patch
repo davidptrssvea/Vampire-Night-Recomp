@@ -337,8 +337,8 @@ index 644561a..84512f2 100644
 +	void DrawSightSettings(KzgsPauseSettings& settings, int seat)
 +	{
 +		int& style = seat == 0 ? settings.sight : settings.p2Sight;
-+		const char* built_in = "Standard\0Blue Circle\0Red Square\0High Contrast\0";
-+		const char* including_custom = "Standard\0Blue Circle\0Red Square\0High Contrast\0Custom PNG\0";
++		const char* built_in = "Standard\0Blue Circle\0Red Square\0High Contrast\0Off\0";
++		const char* including_custom = "Standard\0Blue Circle\0Red Square\0High Contrast\0Off\0Custom PNG\0";
 +		if (style == vpn3::CustomSight && !s_custom_sights[seat])
 +			style = vpn3::HighContrastSight;
 +		ImGui::Combo("Crosshair", &style, s_custom_sights[seat] ? including_custom : built_in);
@@ -354,7 +354,7 @@ index 644561a..84512f2 100644
 +		DrawSightSettings(frame.settings, 0);
 +#ifdef _WIN32
 +		ImGui::Combo("Player input", &frame.settings.playerMode,
-+			"Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0Single Player (Player 2 Off)\0");
++			"Automatic\0Mouse + Controller\0Two Light Guns (Raw Input)\0Single Player (Player 2 Off)\0Solo P2 (Mouse + Keyboard)\0");
 +#else
 +		ImGui::Combo("Player input", &frame.settings.playerMode, "Automatic\0Mouse + Controller\0");
 +#endif
@@ -676,7 +676,7 @@ index 644561a..84512f2 100644
 +
 +void kzgsSetArcadeCrosshair(int seat, int style, float x, float y, int size, int thickness)
 +{
-+	const uint64_t value = style < 0 ? 0u : (static_cast<uint64_t>(style + 1) << 32) |
++	const uint64_t value = style < 0 || style == vpn3::HiddenSight ? 0u : (static_cast<uint64_t>(style + 1) << 32) |
 +		(static_cast<uint64_t>(size) << 40) | (static_cast<uint64_t>(thickness) << 49) |
 +		(static_cast<uint64_t>(std::clamp(x, 0.0f, 1.0f) * 65535.0f) << 16) |
 +		static_cast<uint64_t>(std::clamp(y, 0.0f, 1.0f) * 65535.0f);
@@ -843,12 +843,12 @@ index 0000000..c470a08
 +		{"fullscreen", "VPN3_BIND_FULLSCREEN", "Fullscreen", 300},
 +		{"screenshot", "VPN3_BIND_SCREENSHOT", "Screenshot", 301},
 +	}};
-+	enum Sight { StandardSight, BlueCircleSight, RedSquareSight, HighContrastSight, CustomSight };
-+	inline constexpr std::array<std::string_view, 5> sights{"standard", "blue-circle", "red-square", "high-contrast", "custom"};
++	enum Sight { StandardSight, BlueCircleSight, RedSquareSight, HighContrastSight, HiddenSight, CustomSight };
++	inline constexpr std::array<std::string_view, 6> sights{"standard", "blue-circle", "red-square", "high-contrast", "off", "custom"};
 +	inline constexpr int maxSightSize = 250;
 +	inline constexpr int maxSightThickness = 300;
 +	inline constexpr int maxMouseAimOffset = 64;
-+	enum PlayerMode { Automatic, MouseAndController, TwoLightGuns, SinglePlayer };
++	enum PlayerMode { Automatic, MouseAndController, TwoLightGuns, SinglePlayer, SoloP2 };
 +	enum PadAction { PadShoot, PadReload, PadCoin, PadStart, PadPause, PadActionCount };
 +	struct PadBinding
 +	{

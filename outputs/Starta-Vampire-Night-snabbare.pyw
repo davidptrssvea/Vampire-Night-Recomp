@@ -42,7 +42,7 @@ DIFFICULTY_PRESETS = (
 AA_MODES = (("off", "Off"), ("fxaa", "FXAA"))
 AF_LEVELS = (0, 2, 4, 8, 16)
 SIGHTS = (("standard", "Standard"), ("blue-circle", "Blue Circle"), ("red-square", "Red Square"),
-          ("high-contrast", "High Contrast"), ("custom", "Custom PNG"))
+          ("high-contrast", "High Contrast"), ("off", "Off"), ("custom", "Custom PNG"))
 SIGHT_LIMITS = {"sight_size": 250, "p2_sight_size": 250,
                 "sight_thickness": 300, "p2_sight_thickness": 300}
 MOUSE_OFFSETS = (("mouse_aim_offset_x", "Horizontal offset"), ("mouse_aim_offset_y", "Vertical offset"))
@@ -60,7 +60,8 @@ ARCADE_BANK_SIZE = 0x1C0
 ARCADE_RANKING_OFFSET = 0x12C
 ARCADE_RANKING_ENTRY = struct.Struct("<4s4xI")
 ARCADE_RANKING_COUNT = 10
-PLAYER_MODES = ("Automatic", "Mouse + Controller", "Two Light Guns (Raw Input)", "Single Player (Player 2 Off)")
+PLAYER_MODES = ("Automatic", "Mouse + Controller", "Two Light Guns (Raw Input)", "Single Player (Player 2 Off)",
+                "Solo P2 (Mouse + Keyboard)")
 PAD_BUTTONS = ("Default", "D-pad Up", "D-pad Right", "D-pad Down", "D-pad Left", "Y / Triangle",
                "B / Circle", "A / Cross", "X / Square", "LB / L1", "LT / L2", "RB / R1", "RT / R2",
                "View / Select", "Guide", "Start / Options", "L3", "R3")
@@ -192,7 +193,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
                 "border": 0, "raw_mouse": False, "free_play": False, "show_fps": False, "low_latency": False, "player_mode": 0,
                 "difficulty": "E", "practice_chapter": 1, "practice_entry": "start", "p2_sight": "red-square",
                 "direct_fullscreen": False, "vsync": False, "cabinet_outputs": False,
-                "bicubic": False, "single_field": False, "title_stable": False, "infinite_lives": False, "infinite_ammo": False}
+                "bicubic": False, "single_field": False, "title_stable": False, "infinite_lives": False, "infinite_ammo": False, "rapid_fire": False}
     settings.update({key: code for key, _, code in BINDINGS})
     settings.update({key: 0 for key, _, _ in P2_BINDINGS})
     settings.update({key: default for key, _, default, _ in VOLUMES})
@@ -247,7 +248,7 @@ def load_settings(path, pause_path=None, *, baseline=None):
                "practice_chapter": dict(PRACTICE_CHAPTERS), "p2_sight": dict(SIGHTS),
                "direct_fullscreen": (False, True), "vsync": (False, True),
                "cabinet_outputs": (False, True), "bicubic": (False, True), "single_field": (False, True), "title_stable": (False, True),
-               "infinite_lives": (False, True), "infinite_ammo": (False, True)}
+               "infinite_lives": (False, True), "infinite_ammo": (False, True), "rapid_fire": (False, True)}
     for key, allowed in choices.items():
         value = saved.get(key)
         if type(value) is type(settings[key]) and value in allowed:
@@ -689,7 +690,7 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
     vsync = tk.BooleanVar(value=settings["vsync"])
     direct_fullscreen = tk.BooleanVar(value=settings["direct_fullscreen"])
     options = {key: tk.BooleanVar(value=settings[key]) for key in
-               ("infinite_lives", "infinite_ammo", "bicubic", "single_field", "title_stable")}
+               ("infinite_lives", "infinite_ammo", "rapid_fire", "bicubic", "single_field", "title_stable")}
     cabinet_outputs = tk.BooleanVar(value=settings["cabinet_outputs"])
     bindings = {key: settings[key] for key, _, _ in BINDINGS}
     binding_text = {key: tk.StringVar(value=KEY_NAMES[code]) for key, code in bindings.items()}
@@ -926,13 +927,15 @@ def choose_settings(settings, *, window=None, arcade_sram_path=None, arcade_sram
         row=4, column=0, sticky="w", pady=(px(14), 0))
     ttk.Checkbutton(gameplay, text="Infinite Lives", variable=options["infinite_lives"]).grid(
         row=4, column=1, sticky="w", pady=(px(14), 0))
-    ttk.Label(gameplay, text="With either assist enabled, arcade and practice records are not saved.",
-              style="Muted.TLabel", wraplength=px(590)).grid(row=5, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
+    ttk.Checkbutton(gameplay, text="Rapid Fire (mouse / keyboard)", variable=options["rapid_fire"]).grid(
+        row=5, column=0, columnspan=2, sticky="w", pady=(px(7), 0))
+    ttk.Label(gameplay, text="Any assist disables saving arcade and practice records.",
+              style="Muted.TLabel", wraplength=px(590)).grid(row=6, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
     ttk.Button(gameplay, text="Arcade Test Menu", command=lambda: play(service=True)).grid(
-        row=6, column=0, columnspan=2, sticky="w", pady=(px(14), 0))
+        row=7, column=0, columnspan=2, sticky="w", pady=(px(14), 0))
     ttk.Label(gameplay, text="Up / Down to select, Enter to confirm, F2 for Service. "
               "Test changes are temporary. Quit to return to normal play.",
-              style="Muted.TLabel", wraplength=px(590)).grid(row=7, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
+              style="Muted.TLabel", wraplength=px(590)).grid(row=8, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
     practice_chapter = select_option(practice, 0, "practice_chapter", "Chapter", PRACTICE_CHAPTERS)
     practice_entry = select_option(practice, 1, "practice_entry", "Start at", practice_entries(settings["practice_chapter"]))
 
@@ -1315,7 +1318,7 @@ def game_settings_environment(settings, launch_practice):
     if settings["raw_mouse"]:
         env["VPN3_RAW_MOUSE"] = "1"
     for key, variable in (("bicubic", "VPN3_BICUBIC"), ("single_field", "VPN3_FIELD"),
-                          ("title_stable", "VPN3_TITLE_STABLE"),
+                          ("title_stable", "VPN3_TITLE_STABLE"), ("rapid_fire", "VPN3_RAPID_FIRE"),
                           ("infinite_lives", "VPN3_INFINITE_LIVES"), ("infinite_ammo", "VPN3_INFINITE_AMMO")):
         if settings.get(key):
             env[variable] = "1"
@@ -1473,7 +1476,7 @@ def main():
         env["VPN3_START_FULLSCREEN"] = "1"
     if service:
         env["VPN3_ARCADE_TEST"] = "1"
-    elif not (settings["infinite_ammo"] or settings["infinite_lives"]):
+    elif not (settings["infinite_ammo"] or settings["infinite_lives"] or settings["rapid_fire"]):
         if launch_practice:
             env["VPN3_PRACTICE_RECORDS"] = str(practice_records_path)
         else:

@@ -42,7 +42,7 @@ Setup translates the arcade game's CPU code to native x64 code once and builds t
 ## Features
 
 - **Video and CRT.** Original, 720p, 1080p and 4K output presets with higher internal rendering scales. Original 4:3 and preview 16:9, FXAA, up to 16× anisotropic filtering, and Arcade, Soft and Sharp CRT shader presets.
-- **Controls.** Mouse and keyboard, controllers, local two-player co-op, Raw Input and rebindable controls. Each player can choose crosshair size, thickness, a high-contrast style or a custom PNG.
+- **Controls.** Mouse and keyboard, controllers, local two-player co-op, Raw Input and rebindable controls. Each player can select **Crosshair → Off** or choose crosshair size, thickness, a high-contrast style or a custom PNG.
 - **Arcade play.** Free Play, nine difficulty presets, persistent arcade rankings and a Ranking screen in the launcher.
 - **Practice.** Chapter and boss starts, quick retries, best chapter scores and boss clear times.
 - **Audio and information.** Separate master, music, voice and effects levels. Game Info covers controls and scoring. Sound Test plays original music, dialogue and named sound effects from your dump through Windows audio.
@@ -55,6 +55,10 @@ Setup translates the arcade game's CPU code to native x64 code once and builds t
 3. For two light guns, use **Controls → Player input → Two Light Guns (Raw Input)**. Each gun must send absolute mouse coordinates as a separate Windows Raw Input device. Aim at the game image and pull each trigger when prompted. **Enter** joins Player 1. **2** or the second gun's middle mouse button joins Player 2. Use **Display → Sinden border** for the white tracking border.
 
 For mouse and controller co-op, select **Mouse + Controller**. For two controllers, use **Automatic**. Open **Controls → Player 2** for the second player's bindings. Dual-gun routing has been tested with simulated devices. Feedback from physical two-gun setups is welcome.
+
+For normal arcade play as Player 2, select **Controls → Player input → Solo P2 (Mouse + Keyboard)** before joining. Use your usual coin, Start, shoot and reload bindings. The mouse keeps the Player 1 sight and offsets. Practice and Test Menu use Player 1.
+
+Enable **Gameplay → Rapid Fire** to repeat shots while holding the mouse or keyboard Shoot binding on screen. Reload normally. This assist disables arcade and practice record saving, including Direct Play. Dual light guns and gamepads retain manual fire.
 
 For solo play with other devices plugged in, choose **Controls → Player input → Single Player (Player 2 Off)**. To reduce screen tearing, turn on **VSync** under **Display**. Both settings are also available in the pause menu and apply to Direct Play once saved.
 

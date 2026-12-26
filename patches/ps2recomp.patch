@@ -2520,7 +2520,7 @@ new file mode 100644
 index 0000000..5392f83
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vpn3_aim.h
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,147 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -2548,7 +2548,8 @@ index 0000000..5392f83
 +
 +class MouseTrigger {
 +public:
-+    void update(std::uint64_t frame, Aim aim, bool left_pressed, bool right_pressed, bool focused) {
++    void update(std::uint64_t frame, Aim aim, bool left_pressed, bool right_pressed, bool focused,
++                bool repeat = false) {
 +        if (!focused) {
 +            *this = {};
 +            return;
@@ -2562,7 +2563,8 @@ index 0000000..5392f83
 +            aim.on_screen = false;
 +            aim.camera_x = aim.camera_y = offscreen_camera;
 +            reload_pending_ = false;
-+        } else if (!left_pressed || active(frame)) {
++        } else if (active(frame) || (!left_pressed &&
++                   (!repeat || !aim.on_screen || !trigger_until_ || frame < trigger_until_ + 2))) {
 +            return;
 +        }
 +
@@ -4912,7 +4914,7 @@ index e60e0ba..6e52c94 100644
 +        settings.resolution = static_cast<int>(&vpn3::selectedResolution() - vpn3::resolutions.data());
 +        int lastMode = vpn3::MouseAndController;
 +#ifdef _WIN32
-+        lastMode = vpn3::SinglePlayer;
++        lastMode = vpn3::SoloP2;
 +#endif
 +        settings.playerMode = vpn3::setting("VPN3_PLAYER_MODE", vpn3::Automatic, vpn3::Automatic, lastMode);
 +        settings.vsync = vpn3::setting("VPN3_VSYNC", 0, 0, 1) != 0;
@@ -6544,7 +6546,7 @@ index e60e0ba..6e52c94 100644
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
              if ((tick % 120) == 0)
-@@ -2541,29 +4092,552 @@ void PS2Runtime::run()
+@@ -2541,29 +4092,563 @@ void PS2Runtime::run()
          });
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
@@ -6620,7 +6622,8 @@ index e60e0ba..6e52c94 100644
 +        if (gpuPresentation && arcadePlay)
 +            vpn3::refreshCabinetPads(pads);
 +        const bool mixed = pauseSettings.playerMode == vpn3::MouseAndController;
-+        const bool singlePlayer = pauseSettings.playerMode == vpn3::SinglePlayer;
++        const bool soloP2 = pauseSettings.playerMode == vpn3::SoloP2;
++        const bool singlePlayer = soloP2 || pauseSettings.playerMode == vpn3::SinglePlayer;
 +        auto &second = mixed && pads[0].index >= 0 ? pads[0] : pads[1];
 +        if (gpuPresentation && (arcadePlay || pauseTestTick))
 +        {
@@ -6959,6 +6962,9 @@ index e60e0ba..6e52c94 100644
 +            std::array<bool, 2> start{bindingPressed(startBinding), false};
 +            uint32_t coins = focused && !freePlay && bindingPressed(coinBinding) ? 1u : 0u;
 +            vpn3::Point mouseAimOffset{};
++            bool repeat = false;
++            bool routeToP2 = false;
++            bool hiddenSight = false;
 +#ifdef PS2X_HAVE_KZGS
 +            std::array<bool, 2> drawSight{};
 +            const auto now = std::chrono::steady_clock::now();
@@ -6987,12 +6993,12 @@ index e60e0ba..6e52c94 100644
 +            {
 +                kzgsSetLightGunSetup(0);
 +                const auto stick = pads[0].stick();
-+                if (mixed || pads[0].index < 0 || !focused || mouseMoved || shoot[0] || reload[0])
++                if (soloP2 || mixed || pads[0].index < 0 || !focused || mouseMoved || shoot[0] || reload[0])
 +                    padOwnsPlayerOne = false;
 +                else if (std::hypot(stick.x, stick.y) > 0.20 || pads[0].shoot() || pads[0].reload() || pads[0].start())
 +                    padOwnsPlayerOne = true;
 +                std::array<vpn3::CabinetPad *, 2> controllers{
-+                    !mixed && pads[0].index >= 0 ? &pads[0] : nullptr,
++                    !soloP2 && !mixed && pads[0].index >= 0 ? &pads[0] : nullptr,
 +                    !singlePlayer && second.index >= 0 ? &second : nullptr};
 +                uint32_t remappedButtons = 0;
 +                for (int button : pauseSettings.p2Buttons)
@@ -7021,6 +7027,13 @@ index e60e0ba..6e52c94 100644
 +                    drawSight[seat] = aims;
 +                }
 +            }
++            // Practice starts seat 0 automatically. Keep service input on the primary seat too.
++            routeToP2 = soloP2 && !practiceChapter && !std::getenv("VPN3_ARCADE_TEST");
++            hiddenSight = pauseSettings.sight == vpn3::HiddenSight;
++            static const bool rapidFire = vpn3::setting("VPN3_RAPID_FIRE", 0, 0, 1) != 0 &&
++                                          !std::getenv("VPN3_ARCADE_TEST");
++            if (rapidFire && focused && !twoLightGuns && !padOwnsPlayerOne)
++                repeat = shootBinding < 0 ? IsMouseButtonDown(-shootBinding - 1) : IsKeyDown(shootBinding);
 +            const bool scaledMouseSight = pauseSettings.sight >= vpn3::HighContrastSight ||
 +                pauseSettings.sightSize[0] != 100 || pauseSettings.sightThickness[0] != 100;
 +            const bool mouseAims = !padOwnsPlayerOne && !twoLightGuns;
@@ -7068,12 +7081,12 @@ index e60e0ba..6e52c94 100644
 +                auto &aim = aims[seat];
 +                const vpn3::Point shotOffset = seat == 0 ? mouseAimOffset : vpn3::Point{};
 +                aim = applyVpn3Calibration(
-+                    vpn3::sample_aim(pointers[seat], {1.0, 1.0}, viewport, 0.01, curvature, shotOffset), seat);
-+                trigger.update(frame, aim, shoot[seat], reload[seat], true);
++                    vpn3::sample_aim(pointers[seat], {1.0, 1.0}, viewport, 0.01, curvature, shotOffset), routeToP2 ? 1 : seat);
++                trigger.update(frame, aim, shoot[seat], reload[seat], true, seat == 0 && repeat);
 +                if (start[seat])
 +                    startUntil[seat] = frame + 16u;
 +                const bool firing = trigger.active(frame);
-+                guns[seat] = vpn3Gun(firing ? trigger.shot() : aim, firing, frame < startUntil[seat]);
++                guns[routeToP2 ? 1 : seat] = vpn3Gun(firing ? trigger.shot() : aim, firing, frame < startUntil[seat]);
 +            }
 +            if (practiceChapter && s_vpn3PracticeStart.load(std::memory_order_relaxed))
 +                guns[0].buttons |= VPN3_START;
@@ -7088,7 +7101,7 @@ index e60e0ba..6e52c94 100644
 +                    ShowCursor();
 +                cursorHidden = showSight;
 +            }
-+            if (!gpuPresentation && showSight)
++            if (!gpuPresentation && showSight && !hiddenSight)
 +            {
 +                DrawCircleLines(static_cast<int>(aim.cursor.x), static_cast<int>(aim.cursor.y), 6.0f, WHITE);
 +                DrawCircle(static_cast<int>(aim.cursor.x), static_cast<int>(aim.cursor.y), 1.0f, WHITE);
@@ -7106,7 +7119,7 @@ index e60e0ba..6e52c94 100644
  
          if (WindowShouldClose())
          {
-@@ -2574,10 +4648,19 @@ void PS2Runtime::run()
+@@ -2574,10 +4659,19 @@ void PS2Runtime::run()
      }
  
      requestStop();
@@ -7126,7 +7139,7 @@ index e60e0ba..6e52c94 100644
  
      if (m_debugUiInitialized && m_debugUiShutdownCallback)
      {
-@@ -2585,7 +4668,18 @@ void PS2Runtime::run()
+@@ -2585,7 +4679,18 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
