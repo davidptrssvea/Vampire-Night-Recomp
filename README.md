@@ -4,6 +4,12 @@ An unofficial Windows recompilation of the Namco System 246 arcade version of **
 
 [Windows downloads](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases) · [Building from source](BUILDING.md)
 
+## Verifying Windows downloads
+
+Microsoft Defender SmartScreen may warn about a new or unsigned build. Download from [this project's Releases](https://github.com/davidptrssvea/Vampire-Night-Recomp/releases). In PowerShell, run `Get-FileHash .\YOUR-FILE -Algorithm SHA256` with the actual filename and compare it with the matching SHA-256 entry. If it differs, do not run the file.
+
+For files with a GitHub build attestation, use `gh attestation verify .\YOUR-FILE -R davidptrssvea/Vampire-Night-Recomp` and check the reported workflow and revision. Older releases may have checksums only. Neither check is a Windows publisher signature or a guarantee of safety.
+
 ## v0.1.15 · Rapid Fire, Solo P2 and optional crosshairs
 
 - **Gameplay → Rapid Fire (mouse / keyboard)** is off by default. Hold Shoot while aiming on screen to fire repeatedly. Reload takes priority. Enabling Rapid Fire disables arcade and practice record saving, including Direct Play. Gamepads and dual light guns keep manual fire.
